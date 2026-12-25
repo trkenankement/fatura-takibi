@@ -18,16 +18,17 @@ Home Assistant **Enerji** panosuna yazan entegrasyon. Sayaç ya da sensör gerek
 - Her tür için sensörler: son fatura tutarı, günlük ortalama, son okuma tarihi (otomasyonlarda kullanılabilir).
 - Türkçe ve İngilizce; açık ve koyu tema.
 
-## Kurulum (HACS)
+## Kurulum
 
-1. HACS → sağ üstteki üç nokta → **Özel depolar**.
-2. Depo: `https://github.com/trkenankement/fatura-takibi`, kategori: **Entegrasyon**.
-3. **Fatura Takibi**'ni indirin ve Home Assistant'ı yeniden başlatın.
+1. Home Assistant 2026.11 veya üzeri için **Ayarlar → Marketplace → Bağlantıdan ekle** bölümünü açın.
+2. `https://github.com/trkenankement/fatura-takibi` bağlantısını ekleyin.
+3. Marketplace'te **Fatura Takibi**'ni kurun ve Home Assistant'ı yeniden başlatın.
 4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle → Fatura Takibi**.
 
 Home Assistant 2026.10.0 ya da yenisi gerekir.
 
-HACS kullanmıyorsanız, [sürüm arşivinden](https://github.com/trkenankement/fatura-takibi/releases) `custom_components/fatura` klasörünü Home Assistant'ın `config/custom_components/` dizinine kopyalayın. Home Assistant'ı yeniden başlatıp entegrasyonu ekleyin.
+2026.10 sürümünde aynı adresi HACS **Özel depolar** bölümünde **Entegrasyon** kategorisiyle ekleyebilirsiniz.
+Elle kurulum için [sürüm arşivinden](https://github.com/trkenankement/fatura-takibi/releases) `custom_components/fatura` klasörünü Home Assistant'ın `config/custom_components/` dizinine kopyalayın. Home Assistant'ı yeniden başlatıp entegrasyonu ekleyin.
 
 ## Kullanım
 
@@ -51,9 +52,10 @@ days between its two meter readings and written to the **Energy** dashboard. No 
 - Sensors for the last cost, daily average and last reading of each kind. The panel follows your language
   (Turkish or English).
 
-Install it with HACS as a custom repository (`https://github.com/trkenankement/fatura-takibi`, category
-Integration), restart, then add **Fatura Takibi** under Settings → Devices & services. Needs Home Assistant
-2026.10.0 or newer. When moving from Energy Ledger, back up the old data and Energy preferences, import the
+On Home Assistant 2026.11 or newer, open Settings → Marketplace → Add from link and enter
+`https://github.com/trkenankement/fatura-takibi`. Install **Fatura Takibi**, restart, then add it under Settings → Devices & services.
+On Home Assistant 2026.10, use the same URL as a HACS custom repository in the Integration category.
+When moving from Energy Ledger, back up the old data and Energy preferences, import the
 bills with their meter-reading dates, then verify the new figures before switching sources. CSV column names and file values are
 Turkish; see [the integration notes](custom_components/fatura/README.md) and the made-up
 [example file](examples/fatura-ornek.csv).
