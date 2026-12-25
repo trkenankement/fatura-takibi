@@ -1,0 +1,22 @@
+{
+  "domain": "fatura",
+  "name": "Fatura Takibi",
+  "codeowners": [
+    "@trkenankement"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "energy",
+    "frontend",
+    "http",
+    "panel_custom",
+    "recorder",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/trkenankement/fatura-takibi",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/trkenankement/fatura-takibi/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "2.0.1"
+}

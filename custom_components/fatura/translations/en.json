@@ -1,0 +1,57 @@
+{
+  "title": "Fatura Takibi",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Fatura Takibi",
+        "description": "Adds the Fatura Takibi panel to the sidebar."
+      }
+    },
+    "abort": {
+      "already_configured": "Already set up.",
+      "single_instance_allowed": "Already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "electricity_cost": {
+        "name": "Electricity last bill"
+      },
+      "electricity_daily": {
+        "name": "Electricity daily average"
+      },
+      "electricity_last_reading": {
+        "name": "Electricity last reading"
+      },
+      "gas_cost": {
+        "name": "Gas last bill"
+      },
+      "gas_daily": {
+        "name": "Gas daily average"
+      },
+      "gas_last_reading": {
+        "name": "Gas last reading"
+      },
+      "water_cost": {
+        "name": "Water last bill"
+      },
+      "water_daily": {
+        "name": "Water daily average"
+      },
+      "water_last_reading": {
+        "name": "Water last reading"
+      }
+    }
+  },
+  "exceptions": {
+    "damaged_file": {
+      "message": ".storage/fatura.bills could not be read; it was not changed"
+    }
+  },
+  "issues": {
+    "damaged_file": {
+      "title": "The bill file is damaged",
+      "description": "Fatura Takibi did not start, so that nothing is lost. Restore `.storage/fatura.bills` from a backup and delete `fatura.bills.corrupt.*`, then reload the integration. Deleting only the `.corrupt` file starts over, and the first saved bill then replaces the old statistics."
+    }
+  }
+}

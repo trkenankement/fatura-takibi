@@ -1,0 +1,10 @@
+fatura_turu;ilk_okuma_tarihi;son_okuma_tarihi;tuketim_miktari;tuketim_birimi;tuketim_bedeli_vergiler_dahil_tl;dogalgaz_enerji_kwh
+Doğalgaz;12.01.2026;11.02.2026;138;m3;1875,00;1500
+Doğalgaz;11.02.2026;13.03.2026;110;m3;1500,00;1200
+Doğalgaz;13.03.2026;12.04.2026;72;m3;985,50;785
+Elektrik;05.01.2026;04.02.2026;195;kWh;563,40;
+Elektrik;04.02.2026;05.03.2026;180;kWh;520,00;
+Elektrik;05.03.2026;04.04.2026;172;kWh;497,10;
+Su;29.12.2025;28.01.2026;8;m3;365,00;
+Su;28.01.2026;27.02.2026;9;m3;410,00;
+Su;27.02.2026;29.03.2026;10;m3;455,00;
