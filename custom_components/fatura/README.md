@@ -27,6 +27,27 @@ Her tür için son fatura tutarı, günlük ortalama (en yeni faturaya göre) ve
 Sütunlar: `fatura_turu;ilk_okuma_tarihi;son_okuma_tarihi;tuketim_miktari;tuketim_birimi;tuketim_bedeli_vergiler_dahil_tl;dogalgaz_enerji_kwh`.
 **CSV indir** aynı biçimde yazar; dosya yedek olarak saklanabilir ve geri aktarılabilir.
 
+### Abonelik (isteğe bağlı)
+
+Aynı fatura türünde birden fazla abonelik varsa her birine yerel bir etiket (ör. `Ev 1`, `Ev 2`) verin.
+Tek abonelikte alan boş kalabilir. Eski kayıtlar etiketsiz olarak korunur. Aynı tür ve abonelik için
+okuma tarihleri çakışamaz; farklı aboneliklerin faturaları çakışabilir. Türe ait günlük tutar ve tüketim
+Enerji panosunda toplanır, takvim ayı kapsamındaki günler yalnız bir kez sayılır. Bir paralel doğal gaz
+faturasında seçili birim eksikse o toplam tüketim günü bilinmiyor olarak kalır.
+
+CSV'de mevcut yedi sütuna isteğe bağlı `abonelik` sütunu eklenebilir. Etiketli kayıt varsa dışa aktarım da
+bu sütunu içerir. Etiketsiz eski fatura ile CSV'deki etiketli fatura aynı tür ve okuma tarihlerini taşıyorsa
+**Aktarım** sekmesinde eşleşmeleri kontrol etmek için bir seçenek belirleyin:
+
+- **Eski faturaları aboneliğe taşı:** aynı tür ve tam tarih aralığındaki benzersiz eski faturanın
+  kimliğini koruyarak etiketi ve CSV değerlerini günceller. Birden fazla eşleşme varsa işlem reddedilir.
+  Eski sıfır tutarlı bir kayıt yalnız mevcut değerleri değişmeden bu işlemle etiketlenebilir; yeni sıfır faturalar reddedilir.
+- **Ayrı fatura olarak ekle:** gerçekten farklı bir aboneliğe ait eşleşen tarihli faturayı ayrı ekler.
+
+Önce **Kontrol et**, sonra **Aktar**. Taşıma ve eklenen yeni faturalar tek işlemde kaydedilir.
+Önizlemeden sonra kayıtlar değişirse tekrar kontrol gerekir. Eski sürüme dönmek gerekirse abonelik
+düzenlemesinden önce alınmış Home Assistant yedeğini kullanın.
+
 ## Gerekenler
 
 - Home Assistant 2026.10.0 ya da yenisi.

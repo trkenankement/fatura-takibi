@@ -7,7 +7,7 @@ Home Assistant **Enerji** panosuna yazan entegrasyon. Sayaç ya da sensör gerek
 
 ## Neler yapar
 
-- Fatura ekleme, düzeltme, silme (silinen geri alınabilir).
+- Fatura ekleme, düzeltme, silme (silinen geri alınabilir); isteğe bağlı abonelik etiketi.
 - CSV'den aktarma (neyin ekleneceğini önce listeler) ve CSV olarak yedek alma.
 - Tek tuşla Enerji panosuna ekleme; sizin eklediğiniz kaynaklara dokunmaz.
 - Aylık tutar grafiği, önceki faturaya ve geçen yılın aynı günlerine göre karşılaştırma.
@@ -47,7 +47,7 @@ Deneme verisi: [examples/fatura-ornek.csv](examples/fatura-ornek.csv).
 A Home Assistant integration for monthly electricity, gas and water bills. Each bill is split evenly over the
 days between its two meter readings and written to the **Energy** dashboard. No meter or sensor is needed.
 
-- Add, correct and delete bills (with undo); import and export CSV.
+- Add, correct and delete bills (with undo); import and export CSV; optionally distinguish subscriptions.
 - One button adds the bills to the Energy dashboard and keeps the sources you set up yourself.
 - Monthly cost chart, comparison with the previous bill and the same days last year, warnings for unbilled days.
 - Sensors for the last cost, daily average and last reading of each kind. The panel follows your language

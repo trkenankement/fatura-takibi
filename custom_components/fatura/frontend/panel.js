@@ -6,7 +6,7 @@ const STRINGS = {
     kinds: { gas: 'Doğal gaz', electricity: 'Elektrik', water: 'Su' },
     fields: {
       kind: 'Tür', first_reading: 'İlk okuma', last_reading: 'Son okuma', consumption: 'Tüketim',
-      energy: 'Enerji (kWh)', cost: 'Tutar', unit: 'Birim',
+      energy: 'Enerji (kWh)', cost: 'Tutar', unit: 'Birim', subscription: 'Abonelik',
     },
     errors: {
       kind: 'Fatura türü tanınmadı.',
@@ -20,8 +20,13 @@ const STRINGS = {
       energy: 'Enerji (kWh) sütunu yalnız doğal gaz içindir.',
       conflict: 'Tüketim ile enerji (kWh) birbirini tutmuyor.',
       statistics: 'Kaydedildi, ama Enerji panosuna yazılamadı. Home Assistant günlüğüne bakın.',
-      overlap: 'Bu tarihler aynı türden başka bir faturayla çakışıyor.',
-      duplicate: 'Aynı tür ve tarihler dosyada iki kez var.',
+      overlap: 'Bu tarihler aynı tür ve aboneliğin başka bir faturasıyla çakışıyor.',
+      duplicate: 'Aynı tür, abonelik ve tarihler dosyada iki kez var.',
+      subscription: 'Abonelik etiketi en fazla 80 karakter olmalı; harf, sayı, boşluk ve basit ayırıcılar kullanın.',
+      subscription_match: 'Etiketsiz ve abonelikli faturalar aynı tarihleri içeriyor. Aktarım seçeneğini belirtin veya CSV etiketlerini kontrol edin.',
+      subscription_conflict: 'Bir eski fatura birden fazla abonelikle eşleşiyor. CSV etiketlerini kontrol edin.',
+      subscription_mode: 'Abonelik aktarım seçeneği geçersiz.',
+      import_stale: 'Aktarımdan önce kayıtlar değişti. Yeniden kontrol edin.',
       header: 'Başlık satırı beklenen sütunlarla eşleşmiyor.',
       csv: 'Dosyada okunacak fatura yok ya da dosya çok büyük.',
       missing: 'Bu fatura artık yok; liste yenilendi.',
@@ -49,6 +54,8 @@ const STRINGS = {
     firstReading: 'İlk okuma tarihi', lastReading: 'Son okuma tarihi',
     consumption: unit => `Tüketim (${unit})`, cost: 'Tüketim bedeli, vergiler dahil',
     costHelp: 'Eski borç, güvence bedeli ve gecikme zammını tutara eklemeyin.',
+    subscriptionLabel: 'Abonelik (isteğe bağlı)', subscriptionPlaceholder: 'Örn. Ev 1', unlabelled: 'Etiketsiz',
+    subscriptionHelp: 'Aynı türün farklı aboneliklerini ayırmak için bir etiket kullanın; tek abonelikte boş bırakabilirsiniz.',
     perDay: text => `günde ${text}`,
     chart: 'Aylık fatura tutarı', total: 'Toplam', month: 'Ay', table: 'Tablo olarak göster',
     overview: 'Son faturalar ve dönemsel karşılaştırmalar', chartSubtitle: 'Fatura türlerine göre dağılım',
@@ -76,7 +83,11 @@ const STRINGS = {
     check: 'Kontrol et', apply: 'Aktar',
     preview: (total, added, updated) => `${total} fatura okundu: ${added} yeni, ${updated} güncellenecek.`,
     imported: (added, updated) => `${added} fatura eklendi, ${updated} fatura güncellendi.`,
-    newRow: 'Yeni', updatedRow: 'Güncellenecek', more: n => `ve ${n} fatura daha`,
+    newRow: 'Yeni', updatedRow: 'Güncellenecek', assignedRow: 'Aboneliğe taşınacak',
+    importSubscription: 'Etiketsiz kayıtlarla eşleşme', importProtect: 'Eşleşmeleri koru (karar iste)',
+    importAssign: 'Eski faturaları aboneliğe taşı', importSeparate: 'Ayrı fatura olarak ekle',
+    importSubscriptionHelp: 'İsteğe bağlı abonelik sütunu eklenebilir. Taşıma, aynı tür ve tarihli eski faturanın kimliğini korur ve CSV değerlerini uygular.',
+    more: n => `ve ${n} fatura daha`,
     exportTitle: 'CSV olarak dışa aktar',
     exportHelp: 'Bütün faturalar, buraya geri aktarılabilen biçimde. Yedek için kullanın.',
     download: 'CSV indir', exportText: 'İndirme açılmadıysa bu metni kopyalayın',
@@ -86,7 +97,7 @@ const STRINGS = {
     kinds: { gas: 'Gas', electricity: 'Electricity', water: 'Water' },
     fields: {
       kind: 'Type', first_reading: 'First reading', last_reading: 'Last reading', consumption: 'Use',
-      energy: 'Energy (kWh)', cost: 'Amount', unit: 'Unit',
+      energy: 'Energy (kWh)', cost: 'Amount', unit: 'Unit', subscription: 'Subscription',
     },
     errors: {
       kind: 'Unknown bill type.',
@@ -100,8 +111,13 @@ const STRINGS = {
       energy: 'The energy (kWh) column is for gas only.',
       conflict: 'Use and energy (kWh) do not agree.',
       statistics: 'Saved, but the Energy dashboard could not be updated. See the Home Assistant log.',
-      overlap: 'These dates overlap another bill of the same type.',
-      duplicate: 'The same type and dates appear twice in the file.',
+      overlap: 'These dates overlap another bill of the same type and subscription.',
+      duplicate: 'The same type, subscription and dates appear twice in the file.',
+      subscription: 'A subscription label can have up to 80 characters: letters, digits, spaces and simple separators.',
+      subscription_match: 'Unlabelled and labelled bills have the same dates. Select an import option or check the CSV labels.',
+      subscription_conflict: 'One legacy bill matches more than one subscription. Check the CSV labels.',
+      subscription_mode: 'Invalid subscription import option.',
+      import_stale: 'Bills changed before import. Check the file again.',
       header: 'The header row does not have the expected columns.',
       csv: 'No bills to read, or the file is too large.',
       missing: 'This bill no longer exists; the list was reloaded.',
@@ -129,6 +145,8 @@ const STRINGS = {
     firstReading: 'First reading date', lastReading: 'Last reading date',
     consumption: unit => `Use (${unit})`, cost: 'Charge for use, taxes included',
     costHelp: 'Leave out earlier debt, deposits and late fees.',
+    subscriptionLabel: 'Subscription (optional)', subscriptionPlaceholder: 'e.g. Home 1', unlabelled: 'Unlabelled',
+    subscriptionHelp: 'Use a label to distinguish subscriptions of the same type. Leave it empty for a single subscription.',
     perDay: text => `${text} a day`,
     chart: 'Monthly bill cost', total: 'Total', month: 'Month', table: 'Show as a table',
     overview: 'Latest bills and period comparisons', chartSubtitle: 'Breakdown by bill type',
@@ -156,7 +174,11 @@ const STRINGS = {
     check: 'Check', apply: 'Import',
     preview: (total, added, updated) => `${total} bills read: ${added} new, ${updated} to update.`,
     imported: (added, updated) => `${added} bills added, ${updated} updated.`,
-    newRow: 'New', updatedRow: 'Update', more: n => `and ${n} more bills`,
+    newRow: 'New', updatedRow: 'Update', assignedRow: 'Assign to subscription',
+    importSubscription: 'Matches with unlabelled bills', importProtect: 'Protect matches (ask)',
+    importAssign: 'Assign legacy bills to subscriptions', importSeparate: 'Add separate bills',
+    importSubscriptionHelp: 'The abonelik column is optional. Assignment keeps the existing bill ID for the same type and dates and applies the CSV values.',
+    more: n => `and ${n} more bills`,
     exportTitle: 'Export as CSV',
     exportHelp: 'All bills, in the format the import reads. Keep it as a backup.',
     download: 'Download CSV', exportText: 'If no download started, copy this text',
@@ -168,6 +190,7 @@ const STACK = ['gas', 'water', 'electricity']; // bottom to top, the colour orde
 const UNITS = { gas: 'm³', electricity: 'kWh', water: 'm³' };
 const CSV_HEADER = 'fatura_turu; ilk_okuma_tarihi; son_okuma_tarihi; tuketim_miktari; tuketim_birimi; '
   + 'tuketim_bedeli_vergiler_dahil_tl; dogalgaz_enerji_kwh';
+const subscriptionKey = value => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase('en-US');
 
 // Load the locally bundled open-source font, without external requests.
 const overviewFont = 'Fatura Source Sans 3';
@@ -382,7 +405,7 @@ function h(tag, props, ...children) {
   const element = document.createElement(name);
   if (classes.length) element.className = classes.join(' ');
   for (const [key, value] of Object.entries(props ?? {})) {
-    if (key.startsWith('aria-') || ['role', 'style', 'scope'].includes(key)) element.setAttribute(key, value);
+    if (key.startsWith('aria-') || ['role', 'style', 'scope', 'list'].includes(key)) element.setAttribute(key, value);
     else if (key === 'key') element.dataset.key = value;
     else element[key] = value;
   }
@@ -489,20 +512,27 @@ export function buildMonthlyHistory(bills, today) {
     for (let day = firstDay; day < Math.min(lastDay, todayTime); day += DAY_MS) {
       const month = months.get(monthKey(day));
       if (!month) continue;
-      const entry = month.kinds[bill.kind] ??= { daily: emptyDayMap() };
+      const entry = month.kinds[bill.kind] ??= {
+        daily: emptyDayMap(), missing: Object.fromEntries(FIELDS.map(field => [field, new Set()])),
+      };
       const index = (day - firstDay) / DAY_MS;
       const dayOfMonth = new Date(day).getUTCDate();
       for (const field of FIELDS) {
         const total = values[field];
-        if (total === null) continue;
+        if (total === null) {
+          entry.missing[field].add(dayOfMonth);
+          continue;
+        }
         const share = cumulativeMicros(total, index + 1, count) - cumulativeMicros(total, index, count);
-        entry.daily[field].set(dayOfMonth, share);
+        const days = entry.daily[field];
+        days.set(dayOfMonth, (days.get(dayOfMonth) ?? 0n) + share);
       }
     }
   }
   for (const month of months.values()) {
     for (const entry of Object.values(month.kinds)) {
       for (const field of FIELDS) {
+        for (const day of entry.missing[field]) entry.daily[field].delete(day);
         const total = sumMicros(entry.daily[field]);
         entry[field] = amountFromMicros(total);
         entry[field + 'Days'] = entry.daily[field].size;
@@ -546,6 +576,8 @@ class FaturaPanel extends HTMLElement {
   #tab = 'summary';
   #open = new Set(); // unfolded groups and bills, kept across redraws
   #kind = 'gas'; // offered for a new bill: the one entered last
+  #subscription = '';
+  #legacyMode = 'protect';
   #form = null; // the bill being added or corrected, as typed
   #confirm = null; // the bill waiting for a yes to be deleted
   #csv = '';
@@ -683,6 +715,7 @@ class FaturaPanel extends HTMLElement {
     } catch (error) {
       this.#fail(error);
       // Saved after all, or gone meanwhile: show what is really stored.
+      if (error?.code === 'import_stale') this.#preview = null;
       if (error?.code === 'statistics' || error?.code === 'missing') {
         this.#form = null;
         this.#preview = null;
@@ -706,9 +739,10 @@ class FaturaPanel extends HTMLElement {
 
   #edit(bill) {
     this.#form = bill
-      ? { id: bill.id, kind: bill.kind, first_reading: bill.first_reading, last_reading: bill.last_reading,
-          consumption: comma(bill.consumption), energy: comma(bill.energy), cost: comma(bill.cost) }
-      : { kind: this.#kind, first_reading: this.#lastReading(this.#kind), last_reading: '',
+      ? { id: bill.id, kind: bill.kind, subscription: bill.subscription ?? '', first_reading: bill.first_reading,
+          last_reading: bill.last_reading, consumption: comma(bill.consumption), energy: comma(bill.energy), cost: comma(bill.cost) }
+      : { kind: this.#kind, subscription: this.#subscription,
+          first_reading: this.#lastReading(this.#kind, this.#subscription), last_reading: '',
           consumption: '', energy: '', cost: '' };
     this.#tab = 'bills';
     this.#message = null;
@@ -717,8 +751,9 @@ class FaturaPanel extends HTMLElement {
   }
 
   /** A new bill usually starts on the day the previous one ended. */
-  #lastReading(kind) {
-    return this.#data.bills.find(bill => bill.kind === kind)?.last_reading ?? '';
+  #lastReading(kind, subscription = '') {
+    return this.#data.bills.find(bill => bill.kind === kind
+      && subscriptionKey(bill.subscription) === subscriptionKey(subscription))?.last_reading ?? '';
   }
 
   #draw() {
@@ -1155,7 +1190,8 @@ class FaturaPanel extends HTMLElement {
     const gaps = this.#data.gaps.filter(gap => gap.kind === kind);
     const rows = bills.map(bill => {
       // Newest first: a gap sits under the bill that follows it.
-      const gap = gaps.find(item => item.to === bill.first_reading);
+      const gap = gaps.find(item => item.to === bill.first_reading
+        && subscriptionKey(item.subscription) === subscriptionKey(bill.subscription));
       return [this.#billRow(bill),
         gap && h('div.gap', null, t.gap(gap.days, this.#day(gap.from), this.#day(gap.to)))];
     });
@@ -1181,6 +1217,8 @@ class FaturaPanel extends HTMLElement {
     };
     return this.#fold(bill.id, '.bill', [
       h('span.label', null, h('span', null, `${this.#day(bill.first_reading)} – ${this.#day(bill.last_reading)}`),
+        (bill.subscription || this.#data.bills.some(other => other.kind === bill.kind && other.subscription))
+          && h('span.muted', null, `${t.fields.subscription}: ${bill.subscription || t.unlabelled}`),
         h('span.muted', null, `${t.days(bill.days)} · ${amounts}`)),
       h('span.value', null, this.#money(Number(bill.cost))),
     ], h('div.body', null,
@@ -1207,7 +1245,8 @@ class FaturaPanel extends HTMLElement {
 
   #restore(bill) {
     const data = {
-      kind: bill.kind, first_reading: bill.first_reading, last_reading: bill.last_reading,
+      kind: bill.kind, subscription: bill.subscription ?? '',
+      first_reading: bill.first_reading, last_reading: bill.last_reading,
       consumption: comma(bill.consumption), cost: comma(bill.cost),
     };
     if (bill.kind === 'gas') data.energy = comma(bill.energy);
@@ -1251,7 +1290,10 @@ class FaturaPanel extends HTMLElement {
       name: 'kind', key: 'field-kind',
       onchange: event => {
         form.kind = event.target.value;
-        if (!form.id) form.first_reading = this.#lastReading(form.kind);
+        if (!form.id) {
+          form.subscription = '';
+          form.first_reading = this.#lastReading(form.kind, form.subscription);
+        }
         this.#draw();
       },
     }, KINDS.map(value => h('option', { value, selected: value === form.kind }, t.kinds[value])));
@@ -1262,21 +1304,39 @@ class FaturaPanel extends HTMLElement {
       void this.#send({ type: 'fatura/save', bill }, () => {
         this.#form = null;
         this.#kind = bill.kind;
+        this.#subscription = bill.subscription ?? '';
         this.#open.add(bill.kind); // show where it went
         this.#message = { text: () => this.#t.saved };
       });
     };
     const decimal = { inputMode: 'decimal', autocomplete: 'off' };
+    const previousSubscription = form.subscription;
+    const suggestions = [...new Set(this.#data.bills.filter(bill => bill.kind === form.kind && bill.subscription)
+      .map(bill => bill.subscription))];
+    const subscriptionInput = input('subscription', t.subscriptionLabel, {
+      maxLength: 80, autocomplete: 'off', list: 'subscription-options', placeholder: t.subscriptionPlaceholder,
+      onchange: event => {
+        form.subscription = event.target.value;
+        if (!form.id && (!form.first_reading || form.first_reading === this.#lastReading(form.kind, previousSubscription))) {
+          form.first_reading = this.#lastReading(form.kind, form.subscription);
+          this.shadowRoot.querySelector('[data-key="field-first_reading"]').value = form.first_reading;
+          estimate.textContent = this.#estimate();
+        }
+      },
+    });
     return h('form.surface', { onsubmit: save },
       h('h2', null, form.id ? t.formEdit : t.formAdd),
       h('div.fields', null,
         h('label', null, t.fields.kind, kind),
+        subscriptionInput,
         input('first_reading', t.firstReading, { type: 'date', required: true }),
         input('last_reading', t.lastReading, { type: 'date', required: true }),
         input('consumption', t.consumption(UNITS[form.kind]), { ...decimal, required: form.kind !== 'gas' }),
         form.kind === 'gas' && input('energy', t.fields.energy, decimal),
         input('cost', t.cost, { ...decimal, required: true })),
+      h('datalist', { id: 'subscription-options' }, suggestions.map(value => h('option', { value }))),
       estimate,
+      h('p.muted', null, t.subscriptionHelp),
       h('p.muted', null, t.costHelp),
       h('div.actions', null,
         h('button.primary', { type: 'submit', key: 'save', disabled: this.#busy }, t.save),
@@ -1312,22 +1372,31 @@ class FaturaPanel extends HTMLElement {
       }
       this.#draw();
     };
-    const run = apply => void this.#send({ type: 'fatura/import', csv: this.#csv, apply }, result => {
-      if (!apply) {
-        this.#preview = { ...result, csv: this.#csv };
-        return;
-      }
-      this.#preview = null;
-      this.#csv = '';
-      this.#message = { text: () => this.#t.imported(result.added, result.updated) };
-    });
-    // A preview of an earlier text is not shown.
-    const preview = this.#preview?.csv === this.#csv ? this.#preview : null;
+    const run = apply => {
+      const csv = this.#csv, mode = this.#legacyMode;
+      const command = { type: 'fatura/import', csv, apply, legacy_mode: mode };
+      if (apply && mode === 'assign') command.preview_token = this.#preview?.preview_token;
+      return void this.#send(command, result => {
+        if (!apply) {
+          this.#preview = { ...result, csv, mode };
+          return;
+        }
+        this.#preview = null;
+        this.#csv = '';
+        this.#legacyMode = 'protect';
+        this.#message = { text: () => this.#t.imported(result.added, result.updated) };
+      });
+    };
+    // A preview of earlier text or a different migration choice is not shown.
+    const preview = this.#preview?.csv === this.#csv && this.#preview?.mode === this.#legacyMode
+      ? this.#preview : null;
     const changed = preview ? preview.added + preview.updated : 0;
     const listed = preview && preview.rows.length > 0 && h('ul.list.preview', null, preview.rows.map(row => h('li', null,
-      h('span', null, `${row.action === 'add' ? t.newRow : t.updatedRow} · ${t.kinds[row.kind]} · `
-        + `${this.#day(row.first_reading)} – ${this.#day(row.last_reading)}`),
-      h('span', null, this.#money(Number(row.cost))))),
+      h('span', null, `${row.action === 'assign' ? t.assignedRow : row.action === 'add' ? t.newRow : t.updatedRow} · ${t.kinds[row.kind]} · `
+        + (row.subscription ? `${t.fields.subscription}: ${row.subscription} · ` : '')
+        + `${this.#day(row.first_reading)} - ${this.#day(row.last_reading)}`),
+      h('span', null, row.action === 'assign' && Number(row.previous_cost) !== Number(row.cost)
+        ? `${this.#money(Number(row.previous_cost))} → ${this.#money(Number(row.cost))}` : this.#money(Number(row.cost))))),
     changed > preview.rows.length && h('li', null, t.more(changed - preview.rows.length)));
     const exportAll = () => void this.#send({ type: 'fatura/export' }, result => {
       this.#exported = result;
@@ -1336,11 +1405,17 @@ class FaturaPanel extends HTMLElement {
     return [
       h('section.surface', null,
         h('h2', null, t.importTitle),
-        h('p.muted', null, CSV_HEADER),
+        h('p.muted', null, CSV_HEADER + '; abonelik'),
+        h('p.muted', null, t.importSubscriptionHelp),
+        h('label', null, t.importSubscription, h('select', {
+          key: 'legacy-mode', disabled: this.#busy,
+          onchange: event => { this.#legacyMode = event.target.value; this.#preview = null; this.#message = null; this.#draw(); },
+        }, [['protect', t.importProtect], ['assign', t.importAssign], ['separate', t.importSeparate]].map(([value, caption]) =>
+          h('option', { value, selected: value === this.#legacyMode }, caption)))),
         h('label', null, t.chooseFile,
-          h('input', { type: 'file', key: 'file', accept: '.csv,.txt', onchange: read })),
+          h('input', { type: 'file', key: 'file', accept: '.csv,.txt', disabled: this.#busy, onchange: read })),
         h('label', null, t.paste, h('textarea', {
-          key: 'paste', value: this.#csv, spellcheck: false,
+          key: 'paste', value: this.#csv, spellcheck: false, disabled: this.#busy,
           oninput: event => {
             this.#csv = event.target.value;
             if (!this.#preview) return;

@@ -11,8 +11,8 @@ let clock = '2027-01-06T12:00:00Z';
 globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[clock]))}static now(){return NativeDate.parse(clock)}};
 const bill=(kind,cost,daily,unit,year=null,start='2026-12-01',end='2027-01-01')=>({id:kind+start,kind,cost,amount:daily*30,daily_amount:daily,daily_cost:Number(cost)/30,days:30,unit,unit_price:daily?Number(cost)/(daily*30):null,year_change:year,first_reading:start,last_reading:end,consumption:String(daily*30),energy:kind==='gas'?String(daily*30*11):null});
 const valid={currency:'TRY',bills:[bill('gas','600.25',12,'m³'),bill('electricity','300.25',4,'kWh'),bill('water','99.50',.3,'m³'),bill('gas','400.00',6,'m³',null,'2026-11-01','2026-12-01'),bill('electricity','250.00',5,'kWh',null,'2026-11-01','2026-12-01'),bill('water','50.00',.3,'m³',null,'2026-11-01','2026-12-01'),bill('gas','200.00',4,'m³',null,'2025-12-01','2026-01-01')],months:[],gaps:[]};
-let data=valid,calls=[],energyUnavailable=false;const energy={add:[],remove:[],present:['gas','electricity','water'],legacy:[],others:[],incomplete:[]};
-const hass=(lang='tr',dark=true)=>({locale:{language:lang},config:{time_zone:'Europe/Istanbul'},themes:{darkMode:dark},callWS:async command=>{calls.push(command);if(command.type==='fatura/list')return structuredClone(data);if(command.type==='fatura/energy'&&!command.apply){if(energyUnavailable)throw new Error('Energy offline');return energy}if(command.type==='fatura/save'||command.type==='fatura/delete')return {};throw new Error('Unexpected write: '+command.type)}});
+let data=valid,calls=[],energyUnavailable=false,importEnabled=false;const energy={add:[],remove:[],present:['gas','electricity','water'],legacy:[],others:[],incomplete:[]};
+const hass=(lang='tr',dark=true)=>({locale:{language:lang},config:{time_zone:'Europe/Istanbul'},themes:{darkMode:dark},callWS:async command=>{calls.push(command);if(command.type==='fatura/list')return structuredClone(data);if(command.type==='fatura/energy'&&!command.apply){if(energyUnavailable)throw new Error('Energy offline');return energy}if(command.type==='fatura/save'||command.type==='fatura/delete')return {};if(command.type==='fatura/import'&&importEnabled)return {added:1,updated:1,total:2,preview_token:'synthetic-preview',rows:[{action:'assign',kind:'water',subscription:'Test A',first_reading:'2026-12-01',last_reading:'2027-01-01',previous_cost:'100',cost:'120'},{action:'add',kind:'water',subscription:'Test B',first_reading:'2026-12-15',last_reading:'2027-01-01',cost:'170'}]};throw new Error('Unexpected write: '+command.type)}});
 const mount=async (lang='tr',dark=true)=>{document.querySelector('fatura-panel')?.remove();let el=document.createElement('fatura-panel');document.body.prepend(el);el.hass=hass(lang,dark);await settle();return el};
 const text=el=>el.textContent.replace(/\s+/g,' ').trim();
 try {
@@ -223,6 +223,53 @@ try {
  check(dec.daily.cost.get(31)===4n&&jan.daily.cost.get(1)===5n,'half-even daily cost shares match Python Decimal quantization');
  check(dec.daily.consumption.get(31)===6n&&jan.daily.consumption.get(1)===5n,'half-even ties round in both directions');
  check(dec.daily.cost.get(31)+jan.daily.cost.get(1)===9n,'split micro amounts conserve original bill');
+ // Two separate labels legitimately overlap; aggregate every covered day
+ // once while summing both invoices, not overwriting either amount.
+ clock='2027-01-06T12:00:00Z';
+ const subA={...sample('water','2026-12-01','2027-01-01','310','31'),id:'sub-a',subscription:'Test A'};
+ const subB={...sample('water','2026-12-15','2027-01-01','340','34'),id:'sub-b',subscription:'Test B'};
+ await load([subA,subB]);
+ check(text(card(2).querySelector('.big')).includes('650,00'),'parallel cost invoices summed in card');
+ check(text(card(2).querySelector('.metric-grid')).includes('65 m³'),'parallel consumption invoices summed in card');
+ check(text(card(2)).includes('31/31 gün'),'overlap counts unique days, not subscription-days');
+ check(r.querySelector('[data-key="month-2026-12"]').getAttribute('aria-label').includes('650,00'),'parallel monthly graph sums both');
+ check(text(r.querySelector('.ring-center')).includes('650,00'),'parallel distribution reconciles');
+ const gasA={...sample('gas','2026-12-01','2027-01-01','310','31','310'),subscription:'Test A'};
+ const gasB={...sample('gas','2026-12-15','2027-01-01','340','34',null),subscription:'Test B'};
+ const month=buildMonthlyHistory([gasA, gasB],'2027-01-06').find(x=>x.month==='2026-12');
+ check(month.kinds.gas.costCents===65000&&month.kinds.gas.costDays===31,'parallel gas cost and coverage exact');
+ check(month.kinds.gas.consumption===65&&month.kinds.gas.energyDays===14,'partial unit aggregate excludes incomplete parallel days');
+
+ r.querySelector('[data-key="tab-bills"]').click();await settle();
+ r.querySelector('[data-key="fold-water"]').click();await settle();
+ check(text(r.querySelector('[data-key="fold-sub-a"]')).includes('Abonelik: Test A'),'bill list identifies subscription A');
+ check(text(r.querySelector('[data-key="fold-sub-b"]')).includes('Abonelik: Test B'),'bill list identifies subscription B');
+ r.querySelector('[data-key="fold-sub-a"]').click();await settle();
+ r.querySelector('[data-key="edit-sub-a"]').click();await settle();
+ check(r.querySelector('[data-key="field-subscription"]').value==='Test A','editing keeps existing subscription');
+ calls=[];
+ r.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await settle();
+ check(calls.find(c=>c.type==='fatura/save').bill.subscription==='Test A','edit command carries subscription');
+ r.querySelector('[data-key="remove-sub-a"]').click();await settle();
+ r.querySelector('[data-key="yes-sub-a"]').click();await settle();
+ r.querySelector('[data-key="undo"]').click();await settle();
+ check(calls.filter(c=>c.type==='fatura/save').at(-1).bill.subscription==='Test A','undo recreates original subscription');
+
+ r.querySelector('[data-key="tab-transfer"]').click();await settle();
+ importEnabled=true;
+ const paste=r.querySelector('[data-key="paste"]');paste.value='synthetic csv with abonelik';
+ paste.dispatchEvent(new Event('input',{bubbles:true}));
+ const mode=r.querySelector('[data-key="legacy-mode"]');mode.value='assign';mode.dispatchEvent(new Event('change',{bubbles:true}));await settle();
+ calls=[];
+ r.querySelector('[data-key="check"]').click();await settle();
+ check(calls.find(c=>c.type==='fatura/import').legacy_mode==='assign'&&!calls.find(c=>c.type==='fatura/import').apply,'explicit migration preview command');
+ check(text(r.querySelector('.list.preview')).includes('Aboneliğe taşınacak')&&text(r.querySelector('.list.preview')).includes('Test A'),'preview explains assignment and label');
+ check(text(r.querySelector('.list.preview')).includes('100,00')&&text(r.querySelector('.list.preview')).includes('120,00'),'preview distinguishes prior and updated amount');
+ r.querySelector('[data-key="apply"]').click();await settle();
+ const applyCommand=calls.filter(c=>c.type==='fatura/import').at(-1);
+ check(applyCommand.apply&&applyCommand.legacy_mode==='assign'&&applyCommand.preview_token==='synthetic-preview','apply has exact migration mode and token');
+ check(r.querySelector('[data-key="legacy-mode"]').value==='protect','migration mode resets after successful import');
+ importEnabled=false;
  clock='2027-01-06T12:00:00Z';
  data=valid;el=await mount('tr');r=el.shadowRoot;
  check(r.querySelectorAll('.overview-analytics .cols button').length===12,'full twelve-month history displays');

@@ -130,6 +130,119 @@ class BillTests(unittest.TestCase):
                          (20, "kWh", 10, 1.5))
 
 
+class SubscriptionTests(unittest.TestCase):
+    """Only synthetic subscription labels; no real identifiers or bills."""
+    def invoice(self, label=None, first="2026-01-01", last="2026-02-01", **changes):
+        data = {"kind": "water", "first_reading": first, "last_reading": last,
+                "consumption": "31", "cost": "310"} | changes
+        if label is not None:
+            data["subscription"] = label
+        return bills.make_bill(data, TODAY)
+
+    def test_legacy_and_parallel_subscriptions(self):
+        old = self.invoice()
+        self.assertNotIn("subscription", old)
+        self.assertEqual(bills.load_bills({"bills": [old]}), [old])
+        a = self.invoice("Test A")
+        b = self.invoice("Test B", first="2026-01-16", last="2026-02-01",
+                         cost="320", consumption="32")
+        self.assertEqual(len(bills.check([a, b])), 2)
+        self.assertEqual(len(bills.check([old, a])), 2)
+        with self.assertRaises(bills.BillError) as raised:
+            bills.check([a, self.invoice("test a", first="2026-01-16", last="2026-02-01")])
+        self.assertEqual(raised.exception.code, "overlap")
+        amounts = bills.daily_amounts([a, b], "water", "cost")
+        self.assertEqual(len(amounts), 31)
+        self.assertEqual((amounts[date(2026, 1, 15)], amounts[date(2026, 1, 16)], sum(amounts.values())),
+                         (10, 30, 630))
+        series = bills.daily_series([a, b], "water_m3", TZ)
+        self.assertEqual(len(series), 32)
+        self.assertEqual((series[-1]["state"], series[-1]["sum"]), (3, 63))
+        self.assertEqual(bills.monthly_costs([a, b])[0]["costs"]["water"], 630)
+        self.assertEqual(bills.gaps([a, b]), [])
+
+    def test_gaps_and_missing_parallel_measurement_are_not_invented(self):
+        a = self.invoice("Test A", "2026-01-01", "2026-01-15")
+        b = self.invoice("Test B", "2026-01-15", "2026-01-20")
+        a2 = self.invoice("Test A", "2026-01-20", "2026-02-01")
+        self.assertEqual(bills.gaps([a, b, a2]), [{"kind": "water", "subscription": "Test A",
+            "from": "2026-01-15", "to": "2026-01-20", "days": 5}])
+        both = self.invoice("Test A", kind="gas", energy="310")
+        volume = self.invoice("Test B", kind="gas", energy="")
+        self.assertEqual(sum(bills.daily_amounts([both, volume], "gas", "consumption").values()), 62)
+        self.assertEqual(bills.daily_amounts([both, volume], "gas", "energy"), {})
+        self.assertEqual(sum(bills.daily_amounts([both, volume], "gas", "cost").values()), 620)
+
+    def test_csv_roundtrip_labels_and_legacy_default(self):
+        old, named = self.invoice(), self.invoice("000Test")
+        csv = bills.export_csv([old, named])
+        self.assertIn(";abonelik", csv.splitlines()[0])
+        again = bills.parse_csv(csv, TODAY)
+        self.assertEqual(bills.merge([old, named], again)[1:], (0, 0))
+        self.assertEqual([b.get("subscription", "") for b in bills.check(again)], ["", "000Test"])
+        legacy_csv = bills.export_csv([old])
+        self.assertNotIn("abonelik", legacy_csv)
+        result, added, updated = bills.merge([old, named], bills.parse_csv(legacy_csv.replace("310;", "311;"), TODAY))
+        self.assertEqual((added, updated, len(result)), (0, 1, 2))
+        self.assertEqual(next(b for b in result if not b.get("subscription"))["id"], old["id"])
+
+    def test_atomic_assignment_preserves_id_and_prevents_accidental_duplicate(self):
+        old = self.invoice()
+        named = self.invoice("Test A", cost="305")
+        second = self.invoice("Test B", "2026-02-01", "2026-03-01")
+        with self.assertRaises(bills.BillError) as raised:
+            bills.plan_import([old], [named, second])
+        self.assertEqual(raised.exception.code, "subscription_match")
+        result, added, updated, rows = bills.plan_import([old], [named, second], legacy_mode="assign")
+        self.assertEqual((len(result), added, updated), (2, 1, 1))
+        self.assertEqual(rows[0]["action"], "assign")
+        self.assertEqual(rows[0]["previous_cost"], "310")
+        self.assertEqual(next(b for b in result if b["subscription"] == "Test A")["id"], old["id"])
+        self.assertEqual(bills.plan_import(result, [named, second], legacy_mode="assign")[1:3], (0, 0))
+        self.assertEqual(bills.plan_import([old], [named], legacy_mode="separate")[1:3], (1, 0))
+        with self.assertRaises(bills.BillError) as raised:
+            bills.plan_import(result, [old])
+        self.assertEqual(raised.exception.code, "subscription_match")
+
+    def test_ambiguous_assignment_and_exact_duplicate_refused(self):
+        old, a, b = self.invoice(), self.invoice("Test A"), self.invoice("Test B")
+        for incoming in ([a, b], [a, self.invoice()]):
+            with self.assertRaises(bills.BillError) as raised:
+                bills.plan_import([old], incoming, legacy_mode="assign")
+            self.assertEqual(raised.exception.code, "subscription_conflict")
+        with self.assertRaises(bills.BillError) as raised:
+            bills.plan_import([], [a, self.invoice("test a")], legacy_mode="separate")
+        self.assertEqual(raised.exception.code, "duplicate")
+        self.assertEqual(old.get("subscription"), None)  # original object untouched
+
+    def test_explicit_assignment_preserves_only_unchanged_historical_zero(self):
+        old = self.invoice(kind="gas", energy="0") | {"cost": "0", "consumption": "0"}
+        csv = ";".join(bills.CSV_COLUMNS_WITH_SUBSCRIPTION) + (
+            "\nDoğalgaz;2026-01-01;2026-02-01;0;m3;0;0;Test A\n")
+        with self.assertRaises(bills.BillError):
+            bills.parse_csv(csv, TODAY)
+        incoming = bills.parse_csv(csv, TODAY, True)
+        result, added, updated, rows = bills.plan_import([old], incoming, legacy_mode="assign")
+        self.assertEqual((added, updated, rows[0]["action"]), (0, 1, "assign"))
+        self.assertEqual((result[0]["id"], result[0]["cost"], result[0]["subscription"]),
+                         (old["id"], "0", "Test A"))
+        self.assertEqual(bills.plan_import(result, incoming, legacy_mode="assign")[1:3], (0, 0))
+        for existing, rows_in in (([], incoming),
+                                 ([old], [incoming[0] | {"consumption": "1"}]),
+                                 ([old | {"cost": "1"}], incoming)):
+            with self.assertRaises(bills.BillError) as raised:
+                bills.plan_import(existing, rows_in, legacy_mode="assign")
+            self.assertEqual(raised.exception.code, "zero_cost")
+
+    def test_subscription_labels_are_safe_text(self):
+        for label in ("=1+1", "+test", "@test", "-test", "test\nother", "x" * 81, None, 3):
+            with self.subTest(label=label), self.assertRaises(bills.BillError):
+                bills.parse_subscription(label)
+        self.assertEqual(bills.parse_subscription("  001 Test  "), "001 Test")
+        self.assertEqual(bills.parse_subscription(""), "")
+
+
+
 if __name__ == "__main__":
     unittest.main()
 
