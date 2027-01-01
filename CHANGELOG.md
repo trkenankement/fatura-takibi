@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 2027.06
+
+- Aynı fatura türünde isteğe bağlı abonelik etiketleri, paralel aboneliklerin toplamları ve güvenli CSV aktarımı.
+- En az yedi faturalı güne göre dönem seçimi, eşleşen günlerle tüketim karşılaştırmaları ve tutarlı pay hesapları.
+- Grafiklerde kısmi dönem ve eksik verilerin açık gösterimi; mevcut Enerji panosu işlevleri korunur.
+
 ## 2027.05
 
 - Genel ekranda aynı takvim ayına ait fatura kartları, tüketim karşılaştırmaları ve son 12 ayın tutar dağılımı.

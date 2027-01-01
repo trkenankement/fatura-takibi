@@ -2,16 +2,17 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fatura panel regression</title><style>body{margin:0;background:#141a26} fatura-panel{display:block;--primary-background-color:#141a26;--card-background-color:#1c2433;--primary-text-color:#e6eaf2;--secondary-text-color:#a3aebf;--divider-color:#313c4f}</style>
 <body data-result="running"><script type="module">
-import '../custom_components/fatura/frontend/panel.js';
+import { buildMonthlyHistory } from '../custom_components/fatura/frontend/panel.js';
 const checks=[];
 const check=(condition,name)=>{if(!condition)throw new Error(name);checks.push(name)};
 const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
 const NativeDate=Date;
-globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:['2027-01-06T12:00:00Z']))}static now(){return NativeDate.parse('2027-01-06T12:00:00Z')}};
+let clock = '2027-01-06T12:00:00Z';
+globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[clock]))}static now(){return NativeDate.parse(clock)}};
 const bill=(kind,cost,daily,unit,year=null,start='2026-12-01',end='2027-01-01')=>({id:kind+start,kind,cost,amount:daily*30,daily_amount:daily,daily_cost:Number(cost)/30,days:30,unit,unit_price:daily?Number(cost)/(daily*30):null,year_change:year,first_reading:start,last_reading:end,consumption:String(daily*30),energy:kind==='gas'?String(daily*30*11):null});
 const valid={currency:'TRY',bills:[bill('gas','600.25',12,'m³'),bill('electricity','300.25',4,'kWh'),bill('water','99.50',.3,'m³'),bill('gas','400.00',6,'m³',null,'2026-11-01','2026-12-01'),bill('electricity','250.00',5,'kWh',null,'2026-11-01','2026-12-01'),bill('water','50.00',.3,'m³',null,'2026-11-01','2026-12-01'),bill('gas','200.00',4,'m³',null,'2025-12-01','2026-01-01')],months:[],gaps:[]};
-let data=valid,calls=[],energyUnavailable=false;const energy={add:[],remove:[],present:['gas','electricity','water'],legacy:[],others:[],incomplete:[]};
-const hass=(lang='tr',dark=true)=>({locale:{language:lang},themes:{darkMode:dark},callWS:async command=>{calls.push(command);if(command.type==='fatura/list')return structuredClone(data);if(command.type==='fatura/energy'&&!command.apply){if(energyUnavailable)throw new Error('Energy offline');return energy}if(command.type==='fatura/save'||command.type==='fatura/delete')return {};throw new Error('Unexpected write: '+command.type)}});
+let data=valid,calls=[],energyUnavailable=false,importEnabled=false;const energy={add:[],remove:[],present:['gas','electricity','water'],legacy:[],others:[],incomplete:[]};
+const hass=(lang='tr',dark=true)=>({locale:{language:lang},config:{time_zone:'Europe/Istanbul'},themes:{darkMode:dark},callWS:async command=>{calls.push(command);if(command.type==='fatura/list')return structuredClone(data);if(command.type==='fatura/energy'&&!command.apply){if(energyUnavailable)throw new Error('Energy offline');return energy}if(command.type==='fatura/save'||command.type==='fatura/delete')return {};if(command.type==='fatura/import'&&importEnabled)return {added:1,updated:1,total:2,preview_token:'synthetic-preview',rows:[{action:'assign',kind:'water',subscription:'Test A',first_reading:'2026-12-01',last_reading:'2027-01-01',previous_cost:'100',cost:'120'},{action:'add',kind:'water',subscription:'Test B',first_reading:'2026-12-15',last_reading:'2027-01-01',cost:'170'}]};throw new Error('Unexpected write: '+command.type)}});
 const mount=async (lang='tr',dark=true)=>{document.querySelector('fatura-panel')?.remove();let el=document.createElement('fatura-panel');document.body.prepend(el);el.hass=hass(lang,dark);await settle();return el};
 const text=el=>el.textContent.replace(/\s+/g,' ').trim();
 try {
@@ -114,9 +115,162 @@ try {
  ],months:[],gaps:[]};el=await mount('tr');r=el.shadowRoot;
  check(text(r.querySelector('.overview-columns .surface .big')).includes('580,00'),'December gas cost prorates two crossing bills');
  check(text(r.querySelector('.overview-columns .surface .metric-grid')).includes('58 m³'),'same coverage gas consumption prorated');
- check(text(r.querySelector('.overview-columns .surface .share')).includes('%65,2'),'month share uses same December denominator');
+ check(text(r.querySelector('.overview-columns .surface .share')).includes('karşılaştırılabilir veri yok'),'no artificial share when electricity has no comparable days');
  check(r.querySelector('.overview-analytics .cols button:last-child').getAttribute('aria-label').includes('890,00'),'December chart and cards reconcile');
  check(text(r.querySelector('.ring-center')).includes('1.150,00'),'12 month total reconciles with monthly allocation');
+ // 6 days is a fallback; 7 or more is sufficient even when current.
+ const sample=(kind, start, end, cost='70', consumption='7', energy=null)=>({
+   ...bill(kind,cost,0,kind==='electricity'?'kWh':'m³',null,start,end),
+   consumption,energy,days:(NativeDate.parse(end)-NativeDate.parse(start))/86400000
+ });
+ const load=async (bills, lang='tr') => {data={currency:'TRY',bills,months:[],gaps:[]};el=await mount(lang);r=el.shadowRoot;};
+ const card=i=>r.querySelectorAll('.overview-columns .surface')[i];
+ const monthLabel=i=>text(card(i).querySelector('.card-period'));
+ clock='2027-01-10T12:00:00Z';
+ const older=sample('electricity','2026-11-01','2026-12-01','350','30');
+ const december=sample('electricity','2026-12-01','2027-01-01','310','31');
+ const january6=sample('electricity','2027-01-01','2027-01-07','60','6');
+ const january7=sample('electricity','2027-01-01','2027-01-08','70','7');
+ await load([older,december,january6]);
+ check(monthLabel(1).includes('Aralık 2026')&&card(1).querySelector('.card-period.current'),'6-day current month falls back to fresh December');
+ await load([older,december,january7]);
+ check(monthLabel(1).includes('Ocak 2027')&&card(1).querySelector('.card-period.current'),'7-day current month shown green');
+ check(text(card(1)).includes('Kısmi dönem')&&text(card(1)).includes('7/31'),'freshness independent of completeness');
+ check(r.querySelector('[data-key="month-2027-01"]')===null,'rolling chart excludes current month even when card uses it');
+ check(text(card(1).querySelector('.comparison')).includes('7 gün')&&card(1).querySelector('.comparison .delta.equal'),'matching current and prior day numbers compare equal daily use');
+ check(text(r.querySelector('[data-key="fold-comparison-history"]')).includes('2024 · 2025 · 2026'),'January three years end at prior year');
+
+ await load([older,sample('electricity','2026-12-01','2026-12-07','60','6'),january6]);
+ check(monthLabel(1).includes('Kasım 2026')&&card(1).querySelector('.card-period.older'),'both recent periods insufficient falls back to stale November');
+ await load([january6]);
+ check(monthLabel(1).includes('Ocak 2027')&&card(1).querySelector('.card-period.older')&&text(card(1)).includes('Yetersiz veri'),'no eligible month exposes insufficient current data red');
+ check(text(card(0)).includes('Fatura kaydı yok')&&!card(0).querySelector('.card-period.current'),'no data remains distinct from insufficient data');
+ check(r.querySelector('[data-key="month-2026-12"]').classList.contains('no-data'),'month without data is not zero');
+ check(r.querySelector('[data-key="month-2026-12"]').getAttribute('aria-label').includes('Veri yok'),'no-data aria label');
+
+ await load([
+   sample('gas','2026-12-01','2026-12-08','70','7'),
+   sample('electricity','2026-12-01','2026-12-08','140','14'),
+   sample('water','2026-12-02','2026-12-09','210','21'),
+ ]);
+ check([...r.querySelectorAll('.share')].every(x=>x.textContent.includes('karşılaştırılabilir veri yok')),'same day count but shifted dates suppress share');
+ check(card(0).querySelector('.card-period.current'),'previous month with 7 covered days is green');
+ await load([
+   sample('gas','2026-12-01','2026-12-08','70','7'),
+   sample('electricity','2026-12-01','2026-12-08','140','14'),
+   sample('water','2026-12-01','2026-12-08','210','21'),
+ ]);
+ check(text(card(0).querySelector('.share')).includes('%16,7'),'identical partial date coverage allows share');
+ const latestBar=r.querySelector('[data-key="month-2026-12"]');
+ latestBar.focus();
+ check(text(r.querySelector('.overview-analytics .tip')).includes('7/31 gün'),'tooltip shows per-type covered day count');
+ const rect=r.querySelector('.overview-analytics .tip').getBoundingClientRect(),plot=r.querySelector('.overview-analytics .plot').getBoundingClientRect();
+ check(rect.left>=plot.left-1&&rect.right<=plot.right+1,'coverage tooltip is contained within chart on narrow viewports');
+ latestBar.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ check(r.querySelector('.overview-analytics .tip').hidden,'keyboard Escape dismisses tooltip');
+
+ // Equal day counts with no matching day numbers should not compare.
+ await load([sample('water','2026-12-01','2026-12-08','70','7'),
+   sample('water','2026-11-10','2026-11-17','70','14')]);
+ check(!card(2).querySelector('.comparison .delta'),'disjoint partial periods never compared');
+ await load([sample('water','2026-12-01','2026-12-11','70','10'),
+   sample('water','2026-11-04','2026-11-14','70','20'),
+   sample('water','2025-12-04','2025-12-14','70','20')]);
+ check([...card(2).querySelectorAll('.comparison')].every(x=>text(x).includes('%50 az')&&text(x).includes('7 gün')),'partly overlapping periods use 7 matched days only');
+ await load([sample('water','2026-12-01','2026-12-08','0','0'),
+   sample('water','2026-11-01','2026-11-08','50','0'),
+   sample('water','2025-12-01','2025-12-08','50','7')]);
+ check(r.querySelector('[data-key="month-2026-12"]').classList.contains('zero-data'),'stored zero bill distinct from absent');
+ check(card(2).querySelector('.comparison .delta.equal'),'both zero consumption periods comparison neutral');
+ check(text(card(2).querySelectorAll('.comparison')[1]).includes('%100 az'),'zero versus positive consumption is real decrease');
+ check(text(r.querySelectorAll('.breakdown-row')[0]).includes('Veri yok'),'donut absent utility not displayed as zero');
+ check(text(r.querySelectorAll('.breakdown-row')[1]).includes('50,00'),'donut includes actual available water costs');
+
+ await load([sample('gas','2026-12-01','2027-01-01','70',null,'310'),
+   sample('gas','2026-11-01','2026-12-01','70','30',null)]);
+ check(!card(0).querySelector('.comparison .delta'),'gas energy-only versus volume-only never compared');
+ r.querySelector('[data-key="fold-comparison-history"]').click();await settle();
+ r.querySelector('[data-key="comparison-mode-use"]').click();await settle();
+ check(r.querySelector('[data-key="compare-month-12"]').getAttribute('aria-label').includes('Veri yok'),'gas energy-only month not converted to m³');
+ check(r.querySelector('[data-key="compare-month-11"]').getAttribute('aria-label').includes('30 m³'),'gas chart uses a consistent volume unit');
+ r.querySelector('[data-key="fold-comparison-table"]').click();await settle();
+ check(text(r.querySelector('table tbody tr:last-child')).includes('Veri yok'),'table matches missing unit distinction');
+ await load([sample('gas','2026-12-01','2027-01-01','70',null,'310')]);
+ r.querySelector('[data-key="fold-comparison-history"]').click();await settle();
+ r.querySelector('[data-key="comparison-mode-use"]').click();await settle();
+ check(r.querySelector('[data-key="compare-month-12"]').getAttribute('aria-label').includes('310 kWh'),'energy-only history keeps consistent kWh');
+
+ // HA timezone, not browser UTC: Jan 31 at 21:30Z is Feb 1 in Istanbul.
+ clock='2027-01-31T21:30:00Z';
+ await load([sample('water','2027-01-01','2027-02-01','310','31')]);
+ check(monthLabel(2).includes('Ocak 2027')&&card(2).querySelector('.card-period.current'),'HA local month boundary card');
+ check(r.querySelector('[data-key="month-2027-01"]')!==null,'HA local previous month included in chart');
+ check(text(r.querySelector('[data-key="fold-comparison-history"]')).includes('2025 · 2026 · 2027'),'February comparison years advance explicitly');
+ r.querySelector('[data-key="fold-comparison-history"]').click();await settle();
+ check(r.querySelector('[data-key="compare-month-2"]').getAttribute('aria-label').includes('Dönem henüz tamamlanmadı'),'unfinished future calendar month labeled');
+
+ // Leap-year comparison intersects the same dates and does not count Feb 29.
+ clock='2024-03-01T12:00:00Z';
+ await load([sample('water','2024-02-01','2024-03-01','290','29'),
+   sample('water','2023-02-01','2023-03-01','280','28')]);
+ check(text(card(2).querySelectorAll('.comparison')[1]).includes('28 gün')&&card(2).querySelectorAll('.comparison')[1].querySelector('.delta.equal'),'leap February daily consumption comparable over 28 matching days');
+
+ // Python daily_shares uses decimal half-even cumulative shares at 6 places:
+ // 0.000009/2 -> 4 micro on day 1, 5 micro on day 2 (even tie).
+ const exact=buildMonthlyHistory([sample('water','2026-12-31','2027-01-02','0.000009','0.000011')],'2027-01-10');
+ const dec=exact.find(x=>x.month==='2026-12').kinds.water;
+ const jan=exact.find(x=>x.month==='2027-01').kinds.water;
+ check(dec.daily.cost.get(31)===4n&&jan.daily.cost.get(1)===5n,'half-even daily cost shares match Python Decimal quantization');
+ check(dec.daily.consumption.get(31)===6n&&jan.daily.consumption.get(1)===5n,'half-even ties round in both directions');
+ check(dec.daily.cost.get(31)+jan.daily.cost.get(1)===9n,'split micro amounts conserve original bill');
+ // Two separate labels legitimately overlap; aggregate every covered day
+ // once while summing both invoices, not overwriting either amount.
+ clock='2027-01-06T12:00:00Z';
+ const subA={...sample('water','2026-12-01','2027-01-01','310','31'),id:'sub-a',subscription:'Test A'};
+ const subB={...sample('water','2026-12-15','2027-01-01','340','34'),id:'sub-b',subscription:'Test B'};
+ await load([subA,subB]);
+ check(text(card(2).querySelector('.big')).includes('650,00'),'parallel cost invoices summed in card');
+ check(text(card(2).querySelector('.metric-grid')).includes('65 m³'),'parallel consumption invoices summed in card');
+ check(text(card(2)).includes('31/31 gün'),'overlap counts unique days, not subscription-days');
+ check(r.querySelector('[data-key="month-2026-12"]').getAttribute('aria-label').includes('650,00'),'parallel monthly graph sums both');
+ check(text(r.querySelector('.ring-center')).includes('650,00'),'parallel distribution reconciles');
+ const gasA={...sample('gas','2026-12-01','2027-01-01','310','31','310'),subscription:'Test A'};
+ const gasB={...sample('gas','2026-12-15','2027-01-01','340','34',null),subscription:'Test B'};
+ const month=buildMonthlyHistory([gasA, gasB],'2027-01-06').find(x=>x.month==='2026-12');
+ check(month.kinds.gas.costCents===65000&&month.kinds.gas.costDays===31,'parallel gas cost and coverage exact');
+ check(month.kinds.gas.consumption===65&&month.kinds.gas.energyDays===14,'partial unit aggregate excludes incomplete parallel days');
+
+ r.querySelector('[data-key="tab-bills"]').click();await settle();
+ r.querySelector('[data-key="fold-water"]').click();await settle();
+ check(text(r.querySelector('[data-key="fold-sub-a"]')).includes('Abonelik: Test A'),'bill list identifies subscription A');
+ check(text(r.querySelector('[data-key="fold-sub-b"]')).includes('Abonelik: Test B'),'bill list identifies subscription B');
+ r.querySelector('[data-key="fold-sub-a"]').click();await settle();
+ r.querySelector('[data-key="edit-sub-a"]').click();await settle();
+ check(r.querySelector('[data-key="field-subscription"]').value==='Test A','editing keeps existing subscription');
+ calls=[];
+ r.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await settle();
+ check(calls.find(c=>c.type==='fatura/save').bill.subscription==='Test A','edit command carries subscription');
+ r.querySelector('[data-key="remove-sub-a"]').click();await settle();
+ r.querySelector('[data-key="yes-sub-a"]').click();await settle();
+ r.querySelector('[data-key="undo"]').click();await settle();
+ check(calls.filter(c=>c.type==='fatura/save').at(-1).bill.subscription==='Test A','undo recreates original subscription');
+
+ r.querySelector('[data-key="tab-transfer"]').click();await settle();
+ importEnabled=true;
+ const paste=r.querySelector('[data-key="paste"]');paste.value='synthetic csv with abonelik';
+ paste.dispatchEvent(new Event('input',{bubbles:true}));
+ const mode=r.querySelector('[data-key="legacy-mode"]');mode.value='assign';mode.dispatchEvent(new Event('change',{bubbles:true}));await settle();
+ calls=[];
+ r.querySelector('[data-key="check"]').click();await settle();
+ check(calls.find(c=>c.type==='fatura/import').legacy_mode==='assign'&&!calls.find(c=>c.type==='fatura/import').apply,'explicit migration preview command');
+ check(text(r.querySelector('.list.preview')).includes('Aboneliğe taşınacak')&&text(r.querySelector('.list.preview')).includes('Test A'),'preview explains assignment and label');
+ check(text(r.querySelector('.list.preview')).includes('100,00')&&text(r.querySelector('.list.preview')).includes('120,00'),'preview distinguishes prior and updated amount');
+ r.querySelector('[data-key="apply"]').click();await settle();
+ const applyCommand=calls.filter(c=>c.type==='fatura/import').at(-1);
+ check(applyCommand.apply&&applyCommand.legacy_mode==='assign'&&applyCommand.preview_token==='synthetic-preview','apply has exact migration mode and token');
+ check(r.querySelector('[data-key="legacy-mode"]').value==='protect','migration mode resets after successful import');
+ importEnabled=false;
+ clock='2027-01-06T12:00:00Z';
  data=valid;el=await mount('tr');r=el.shadowRoot;
  check(r.querySelectorAll('.overview-analytics .cols button').length===12,'full twelve-month history displays');
  check(r.querySelector('.stack').getBoundingClientRect().width >= (window.innerWidth<=520?10:24),'columns remain readable');

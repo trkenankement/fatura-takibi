@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import StringIO
 import re
+import unicodedata
 from uuid import uuid4
 
 # Consumption unit printed for each kind. Gas is billed by energy (kWh) and may
@@ -12,6 +13,9 @@ from uuid import uuid4
 KINDS = {"electricity": "kWh", "gas": "m³", "water": "m³"}
 CSV_COLUMNS = ("fatura_turu", "ilk_okuma_tarihi", "son_okuma_tarihi", "tuketim_miktari",
                "tuketim_birimi", "tuketim_bedeli_vergiler_dahil_tl", "dogalgaz_enerji_kwh")
+CSV_SUBSCRIPTION = "abonelik"
+CSV_COLUMNS_WITH_SUBSCRIPTION = (*CSV_COLUMNS, CSV_SUBSCRIPTION)
+LEGACY_MODES = ("protect", "assign", "separate")
 # series key -> (kind, bill field, unit or None for the currency, unit class, names)
 SERIES = {
     "electricity_kwh": ("electricity", "consumption", "kWh", "energy",
@@ -72,7 +76,40 @@ def parse_number(value, field, *, stored=False):
     return Decimal(text.replace(",", "."))
 
 
-def make_bill(data, today, *, row=None, stored=False):
+def parse_subscription(value):
+    """An optional local label, not a required or externally verified account number.
+
+    Keep leading zeroes and display case. Reject control characters, spreadsheet
+    formula prefixes, and overlong labels rather than exporting executable cells.
+    """
+    if not isinstance(value, str):
+        raise BillError("subscription", field="subscription")
+    label = unicodedata.normalize("NFKC", value).strip()
+    if any(unicodedata.category(char).startswith("C") for char in value):
+        raise BillError("subscription", field="subscription")
+    if label and not re.fullmatch(r"[\w][\w .\-/()]{0,79}", label):
+        raise BillError("subscription", field="subscription")
+    return label
+
+
+def subscription_key(bill):
+    """Empty/omitted means the original single subscription; compare case-insensitively."""
+    return bill.get("subscription", "").casefold()
+
+
+def bill_key(bill):
+    return bill["kind"], subscription_key(bill), bill["first_reading"], bill["last_reading"]
+
+
+def stream_key(bill):
+    return bill["kind"], subscription_key(bill)
+
+
+def period_key(bill):
+    return bill["kind"], bill["first_reading"], bill["last_reading"]
+
+
+def make_bill(data, today, *, row=None, stored=False, allow_legacy_zero=False):
     """Validate one bill from the form, the CSV file or storage.
 
     A stored bill was accepted once, so a clock that has gone back does not
@@ -89,6 +126,7 @@ def make_bill(data, today, *, row=None, stored=False):
         kind = _KIND_NAMES.get(_plain(data.get("kind", "")))
         if kind is None:
             raise BillError("kind", field="kind")
+        subscription = parse_subscription(data.get("subscription", ""))
         first = parse_date(data.get("first_reading"), "first_reading")
         last = parse_date(data.get("last_reading"), "last_reading")
         if not 0 < (last - first).days <= MAX_DAYS or (not stored and last > today):
@@ -118,7 +156,7 @@ def make_bill(data, today, *, row=None, stored=False):
                 raise BillError("energy", field="energy")
             consumption = number(raw, "consumption")
         cost = number(data.get("cost"), "cost")
-        if not stored and cost == 0:
+        if not stored and cost == 0 and not allow_legacy_zero:
             raise BillError("zero_cost", field="cost")
     except BillError as err:
         err.row = row
@@ -126,11 +164,12 @@ def make_bill(data, today, *, row=None, stored=False):
     return {"id": data.get("id") or uuid4().hex, "kind": kind,
             "first_reading": first.isoformat(), "last_reading": last.isoformat(),
             "consumption": None if consumption is None else str(consumption),
-            "energy": None if energy is None else str(energy), "cost": str(cost)}
+            "energy": None if energy is None else str(energy), "cost": str(cost)} | (
+                {"subscription": subscription} if subscription else {})
 
 
 def sort_key(bill):
-    return bill["kind"], bill["first_reading"]
+    return (*stream_key(bill), bill["first_reading"])
 
 
 def load_bills(stored):
@@ -142,41 +181,109 @@ def load_bills(stored):
 
 
 def check(bills):
-    """Periods of one kind must not overlap; sharing a reading day is normal."""
+    """Periods within one type and subscription cannot overlap."""
     if len(bills) > MAX_BILLS:
         raise BillError("full")
     if len({bill["id"] for bill in bills}) != len(bills):
         raise BillError("duplicate")
     ordered = sorted(bills, key=sort_key)
     for before, after in zip(ordered, ordered[1:], strict=False):
-        if before["kind"] == after["kind"] and after["first_reading"] < before["last_reading"]:
+        if stream_key(before) == stream_key(after) and after["first_reading"] < before["last_reading"]:
             raise BillError("overlap", field="first_reading")
     return ordered
 
 
-def merge(existing, incoming):
-    """Add CSV bills; the same kind and period replaces the stored bill.
+def plan_import(existing, incoming, *, legacy_mode="protect"):
+    """Compute all additions/updates/reassignments atomically, retaining existing IDs.
 
-    Returns (bills, added, updated).
+    Explicitly labelled rows normally match on type, subscription and period.
+    A legacy row with the exact same type and dates is never silently copied,
+    assigned, or overwritten by an incoming named subscription. The caller
+    must select assign or separate mode. Assignment refuses ambiguous matches
+    before building the resulting ledger.
     """
-    result = {(b["kind"], b["first_reading"], b["last_reading"]): b for b in existing}
-    added = updated = 0
-    seen = set()
+    if legacy_mode not in LEGACY_MODES:
+        raise BillError("subscription_mode", field="subscription")
+    result = {bill_key(bill): bill for bill in existing}
+    existing_keys = set(result)
+    legacy = {period_key(bill): bill for bill in existing if not subscription_key(bill)}
+    incoming_keys = set()
+    candidates = {}
+    blank_periods = set()
     for bill in incoming:
-        key = bill["kind"], bill["first_reading"], bill["last_reading"]
-        if key in seen:
+        key = bill_key(bill)
+        if key in incoming_keys:
             raise BillError("duplicate")
-        seen.add(key)
+        incoming_keys.add(key)
+        period = period_key(bill)
+        if not subscription_key(bill):
+            blank_periods.add(period)
+        elif period in legacy and key not in result:
+            candidates.setdefault(period, []).append(key)
+
+    if candidates and legacy_mode == "protect":
+        raise BillError("subscription_match", field="subscription")
+    assignments = {}
+    if legacy_mode == "assign":
+        # A row in the CSV that explicitly remains unassigned also prevents
+        # moving that same legacy row. Never guess which contract it belongs to.
+        if any(len(keys) != 1 or period in blank_periods for period, keys in candidates.items()):
+            raise BillError("subscription_conflict", field="subscription")
+        assignments = {keys[0]: legacy[period] for period, keys in candidates.items()}
+
+    rows = []
+    for bill in incoming:
+        key = bill_key(bill)
         old = result.get(key)
-        if old is None:
-            added += 1
-        elif old | {"id": None} != bill | {"id": None}:
-            updated += 1
+        action = "update"
+        if key in assignments:
+            old = assignments[key]
+            # Re-key the same bill, not a deletion followed by a new bill.
+            result.pop(bill_key(old))
+            action = "assign"
+        elif old is None:
+            action = "add"
+        if Decimal(bill["cost"]) == 0:
+            # Only the explicit migration may preserve an already stored zero
+            # invoice. It must match the same dates and unchanged figures.
+            # This is not a way to create new zero invoices or edit them to zero.
+            same_amounts = old is not None and all(
+                (old[field] is None and bill[field] is None) or
+                (old[field] is not None and bill[field] is not None and Decimal(old[field]) == Decimal(bill[field]))
+                for field in ("cost", "consumption", "energy"))
+            if legacy_mode != "assign" or not same_amounts:
+                raise BillError("zero_cost", field="cost")
+        if action in ("add", "assign") or old | {"id": None} != bill | {"id": None}:
+            row = {"action": action, "kind": bill["kind"],
+                   "first_reading": bill["first_reading"], "last_reading": bill["last_reading"],
+                   "cost": bill["cost"]}
+            if bill.get("subscription"):
+                row["subscription"] = bill["subscription"]
+            if action == "assign":
+                row["previous_cost"] = old["cost"]
+            rows.append(row)
         result[key] = bill if old is None else bill | {"id": old["id"]}
-    return check(list(result.values())), added, updated
+
+    # A legacy CSV (no subscription column) still matches the default stream.
+    # After a migration, protect a matching explicitly labelled record against
+    # accidental re-import of an old, now-unlabelled backup.
+    if legacy_mode != "separate":
+        labelled_periods = {period_key(b) for b in existing if subscription_key(b)}
+        if any(not subscription_key(b) and bill_key(b) not in existing_keys
+               and period_key(b) in labelled_periods for b in incoming):
+            raise BillError("subscription_match", field="subscription")
+
+    added = sum(row["action"] == "add" for row in rows)
+    updated = len(rows) - added
+    return check(list(result.values())), added, updated, rows
 
 
-def parse_csv(text, today):
+def merge(existing, incoming, *, legacy_mode="protect"):
+    """Add/update CSV bills without losing legacy IDs or mixing contracts."""
+    return plan_import(existing, incoming, legacy_mode=legacy_mode)[:3]
+
+
+def parse_csv(text, today, allow_legacy_zero=False):
     if not isinstance(text, str) or len(text) > MAX_CSV:
         raise BillError("csv")
     text = text.lstrip("\ufeff")
@@ -191,10 +298,10 @@ def parse_csv(text, today):
         raise BillError("csv") from err
     header = [name.strip().lower() for name in rows[0][1]]
     named = [name for name in header if name]
-    if sorted(named) != sorted(CSV_COLUMNS):
+    if sorted(named) not in (sorted(CSV_COLUMNS), sorted(CSV_COLUMNS_WITH_SUBSCRIPTION)):
         raise BillError("header", row=1)
-    names = dict(zip(CSV_COLUMNS, ("kind", "first_reading", "last_reading", "consumption",
-                                   "unit", "cost", "energy"), strict=True))
+    names = dict(zip(CSV_COLUMNS_WITH_SUBSCRIPTION, ("kind", "first_reading", "last_reading", "consumption",
+                                                   "unit", "cost", "energy", "subscription"), strict=True))
     bills = []
     for line, fields in rows[1:]:
         if not any(field.strip() for field in fields):
@@ -202,8 +309,9 @@ def parse_csv(text, today):
         # An unquoted "1850,40" in a comma file would silently shift the columns.
         if len(fields) > len(header):
             raise BillError("columns", row=line)
-        data = {names[name]: value.strip() for name, value in zip(header, fields, strict=False) if name}
-        bills.append(make_bill(data, today, row=line))
+        data = {names[name]: value if name == CSV_SUBSCRIPTION else value.strip()
+                for name, value in zip(header, fields, strict=False) if name}
+        bills.append(make_bill(data, today, row=line, allow_legacy_zero=allow_legacy_zero))
     if not bills:
         raise BillError("csv")
     return bills
@@ -228,12 +336,22 @@ def daily_shares(bill, field):
 
 
 def daily_amounts(bills, kind, field):
-    """{day: amount} of one kind over all its bills."""
-    amounts = {}
+    """Unique calendar days, summing parallel subscriptions.
+
+    An absent consumption unit on any overlapping bill makes the aggregate
+    unknown that day rather than silently undercounting the other contracts.
+    """
+    amounts, missing = {}, set()
     for bill in bills:
-        if bill["kind"] == kind and bill[field] is not None:
-            amounts.update(daily_shares(bill, field))
-    return amounts
+        if bill["kind"] != kind:
+            continue
+        if bill[field] is None:
+            first = date.fromisoformat(bill["first_reading"])
+            missing.update(first + timedelta(days=index) for index in range(days_of(bill)))
+            continue
+        for day, amount in daily_shares(bill, field):
+            amounts[day] = amounts.get(day, Decimal(0)) + amount
+    return {day: amount for day, amount in amounts.items() if day not in missing}
 
 
 def daily_series(bills, key, tz):
@@ -312,7 +430,8 @@ def amount_field(bill):
 def year_change(bills, bill):
     """Use against the same days a year earlier, in percent; None without them."""
     field = amount_field(bill)
-    amounts = daily_amounts(bills, bill["kind"], field)
+    amounts = daily_amounts([other for other in bills if stream_key(other) == stream_key(bill)],
+                            bill["kind"], field)
     first = date.fromisoformat(bill["first_reading"])
     days = [first + timedelta(days=index) for index in range(days_of(bill))]
     earlier = [day.replace(year=day.year - 1, day=28 if (day.month, day.day) == (2, 29) else day.day)
@@ -324,37 +443,31 @@ def year_change(bills, bill):
 
 
 def gaps(bills):
-    """Days that no bill covers between two bills of one kind."""
+    """Gaps between bills of the same type and subscription only."""
     result = []
     ordered = sorted(bills, key=sort_key)
     for before, after in zip(ordered, ordered[1:], strict=False):
-        if before["kind"] != after["kind"]:
+        if stream_key(before) != stream_key(after):
             continue
         days = (date.fromisoformat(after["first_reading"]) - date.fromisoformat(before["last_reading"])).days
         if days > 0:
             result.append({"kind": before["kind"], "from": before["last_reading"],
-                           "to": after["first_reading"], "days": days})
+                           "to": after["first_reading"], "days": days} | (
+                               {"subscription": before["subscription"]} if before.get("subscription") else {}))
     return result
 
 
-def changes(existing, incoming):
-    """What an import would add or update, for the preview."""
-    stored = {(b["kind"], b["first_reading"], b["last_reading"]): b for b in existing}
-    result = []
-    for bill in incoming:
-        old = stored.get((bill["kind"], bill["first_reading"], bill["last_reading"]))
-        if old is None or old | {"id": None} != bill | {"id": None}:
-            result.append({"action": "add" if old is None else "update", "kind": bill["kind"],
-                           "first_reading": bill["first_reading"], "last_reading": bill["last_reading"],
-                           "cost": bill["cost"]})
-    return result
+def changes(existing, incoming, *, legacy_mode="protect"):
+    """What an import would add, update or assign, for the preview."""
+    return plan_import(existing, incoming, legacy_mode=legacy_mode)[3]
 
 
 def export_csv(bills):
     """The bills in the file format the import reads, readable by Turkish Excel."""
     out = StringIO()
     writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
-    writer.writerow(CSV_COLUMNS)
+    with_subscriptions = any(bill.get("subscription") for bill in bills)
+    writer.writerow(CSV_COLUMNS_WITH_SUBSCRIPTION if with_subscriptions else CSV_COLUMNS)
 
     def comma(value):
         return "" if value is None else value.replace(".", ",")
@@ -365,8 +478,11 @@ def export_csv(bills):
     for bill in sorted(bills, key=sort_key):
         only_energy = bill["consumption"] is None
         unit = "kWh" if only_energy or bill["kind"] == "electricity" else "m3"
-        writer.writerow([_EXPORT_NAMES[bill["kind"]], turkish(bill["first_reading"]),
-                         turkish(bill["last_reading"]),
-                         comma(bill["energy"] if only_energy else bill["consumption"]), unit,
-                         comma(bill["cost"]), comma(bill["energy"])])
+        row = [_EXPORT_NAMES[bill["kind"]], turkish(bill["first_reading"]),
+               turkish(bill["last_reading"]),
+               comma(bill["energy"] if only_energy else bill["consumption"]), unit,
+               comma(bill["cost"]), comma(bill["energy"])]
+        if with_subscriptions:
+            row.append(bill.get("subscription", ""))
+        writer.writerow(row)
     return "\ufeff" + out.getvalue()
