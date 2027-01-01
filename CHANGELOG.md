@@ -1,5 +1,10 @@
 # Sürüm notları
 
+## 2027.05
+
+- Genel ekranda aynı takvim ayına ait fatura kartları, tüketim karşılaştırmaları ve son 12 ayın tutar dağılımı.
+- Son üç yılın aylık tutar ve tüketim karşılaştırmaları, grafik açıklamaları ve seçilen verinin tablosu.
+- Sıfır tutarlı yeni faturalar reddedilir. Fatura ve Enerji panosu işlevleri korunur.
 ## 2027.04
 
 - Genel ekran yalnızca yerel faturaları okur; Enerji panosu sorgusu fatura işlemlerinden sonra yapılır. Mevcut otomatik istatistik senkronizasyonu korunur.
