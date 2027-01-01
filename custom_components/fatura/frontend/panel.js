@@ -52,7 +52,7 @@ const STRINGS = {
     perDay: text => `günde ${text}`,
     chart: 'Aylık fatura tutarı', total: 'Toplam', month: 'Ay', table: 'Tablo olarak göster',
     overview: 'Son faturalar ve dönemsel karşılaştırmalar', chartSubtitle: 'Fatura türlerine göre dağılım',
-    distribution: 'Aylık tutarın dağılımı', distributionSubtitle: 'Son tamamlanmış ortak ay',
+    distribution: 'Son 12 ay tutar dağılımı', distributionSubtitle: 'Mevcut faturalar',
     distributionMissing: 'Üç fatura türü için tamamlanmış ortak ay bulunamadı.',
     insights: 'Dönem özeti', insightsSubtitle: 'Günlük ve yıllık tüketim karşılaştırmaları',
     dailyUse: 'Önceki fatura (günlük tüketim)', yearlyUse: 'Geçen yıl aynı dönem',
@@ -132,7 +132,7 @@ const STRINGS = {
     perDay: text => `${text} a day`,
     chart: 'Monthly bill cost', total: 'Total', month: 'Month', table: 'Show as a table',
     overview: 'Latest bills and period comparisons', chartSubtitle: 'Breakdown by bill type',
-    distribution: 'Monthly cost breakdown', distributionSubtitle: 'Last complete common month',
+    distribution: '12-month cost breakdown', distributionSubtitle: 'Available bills',
     distributionMissing: 'No complete common month for all three bill types.',
     insights: 'Period summary', insightsSubtitle: 'Daily and year-over-year consumption comparisons',
     dailyUse: 'Previous bill (daily use)', yearlyUse: 'Same period last year',
@@ -318,6 +318,9 @@ thead th { color: var(--muted); }
 .overview .overview-columns.single { grid-template-columns: minmax(0,1fr); }
 .overview .overview-columns.double { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .overview .utility-heading { display: flex; align-items: center; gap: 9px; }
+.overview .card-period { margin-inline-start: auto; font-size: .8125rem; font-weight: 600; color: var(--muted); text-align: end; white-space: nowrap; }
+.overview .card-period.current { color: var(--down-text); background: var(--down-bg); border-radius: 4px; padding: 3px 6px; }
+.overview .card-period.older { color: var(--up-text); background: var(--up-bg); border-radius: 4px; padding: 3px 6px; }
 .overview .utility-icon { color: var(--fill); background: color-mix(in srgb,var(--fill) 15%,transparent); border-radius: 6px;
   display: grid; place-items: center; width: 30px; height: 30px; flex: none; }
 .overview .utility-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -358,6 +361,8 @@ thead th { color: var(--muted); }
   .overview .stack { width: 12px; }
   .overview .axis, .overview .grid, .overview .stack { height: 208px; }
 }
+
+.title-tools{display:flex;align-items:center;gap:8px;min-width:0;flex:1}.title-tools h1{flex:none;white-space:nowrap}.title-tools button{min-height:32px;font-size:.8125rem;padding:4px 8px}.overview .breakdown-row{grid-template-columns:minmax(0,1fr) 7rem 3.4rem}.overview .breakdown-row b{text-align:right;white-space:nowrap}.overview .comparison-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between}.overview .year-controls{display:flex;flex-wrap:wrap;gap:6px}.overview .year-controls button[aria-pressed=true]{background:var(--tile);border-color:var(--link);color:var(--link)}.overview .comparison-controls + .chart{margin-top:16px}.overview .comparison-controls{row-gap:10px}.overview .cols button[data-key^="compare-month-"]{grid-template-columns:minmax(0,1fr)}.overview .year-group{width:90%;height:208px;min-width:0;display:flex;align-items:end;justify-content:center;gap:2px}.overview .year-bar{display:block;width:28%;max-width:22px;border-radius:4px 4px 0 0;background:var(--year);flex:none}.overview .year-bar.missing{height:0;background:transparent}.overview .year-legend{justify-content:center;margin-top:12px}.overview .year-legend .dot{background:var(--year)}.overview .share{margin-top:3px}.overview .waiting{font-size:1.4rem;color:var(--muted)}@media(max-width:520px){.overview .breakdown-row{grid-template-columns:minmax(0,1fr) 6.3rem 3rem}.overview .year-group{gap:1px}.overview .year-bar{width:28%;max-width:10px}.title-tools{gap:3px}.title-tools button{padding-inline:3px}}
 `;
 
 /** A small element builder: h('button.primary', {onclick}, 'text', child). */
@@ -420,6 +425,8 @@ class FaturaPanel extends HTMLElement {
   #held = null; // where it was, while that control is disabled or gone
   #narrow = false;
   #chartHidden = new Set();
+  #comparisonKind = 'gas';
+  #comparisonMode = 'cost';
   #started = false;
 
   constructor() {
@@ -611,7 +618,7 @@ class FaturaPanel extends HTMLElement {
         : this.#tab === 'bills' ? this.#billsTab() : this.#transferTab();
     this.shadowRoot.replaceChildren(
       h('style', null, STYLE),
-      h(this.#tab === 'summary' ? 'header.top.overview-header' : 'header.top', null, h('div.bar', null, menu, h('h1', null, 'Fatura Takibi')),
+      h(this.#tab === 'summary' ? 'header.top.overview-header' : 'header.top', null, h('div.bar', null, menu, h('div.title-tools', null, h('h1', null, 'Fatura Takibi'), this.#tab === 'summary' && h('button.quiet', { key: 'energy-open', onclick: () => this.#openEnergy() }, this.#t.energyOpen))),
         h('div.tabs', { role: 'tablist', onkeydown: move }, tabs)),
       h(this.#tab === 'summary' ? 'main.overview' : 'main', null, message, page));
 
@@ -630,13 +637,27 @@ class FaturaPanel extends HTMLElement {
 
   // Overview
 
-  /** Latest bill for each type, retaining only the same-days year comparison. */
-  #summaries() {
-    return KINDS.flatMap(kind => {
-      const last = this.#data.bills.find(bill => bill.kind === kind);
-      return last ? [{ kind, last }] : [];
-    });
+  #monthlyHistory() {
+    const day=86400000,today=new Date(),anchor=new Date(Date.UTC(today.getFullYear(),today.getMonth()-1,1)),months=[];
+    for(let i=35;i>=0;i--){
+      const start=Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-i,1),end=Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-i+1,1);
+      const kinds={};for(const kind of KINDS){
+        const e={cost:0,consumption:0,energy:0,costDays:0,consumptionDays:0,energyDays:0};
+        for(const bill of this.#data.bills.filter(b=>b.kind===kind)){
+          const first=Date.parse(bill.first_reading+'T00:00:00Z'),last=Date.parse(bill.last_reading+'T00:00:00Z');
+          const a=Math.max(first,start),b=Math.min(last,end);if(!(last>first&&b>a))continue;
+          for(const field of ['cost','consumption','energy']){
+            if(bill[field]===null||bill[field]===undefined||bill[field]==='')continue;
+            const v=Number(bill[field]);if(!Number.isFinite(v))continue;
+            e[field]+=(Math.round(v*(b-first)/(last-first)*1e6)-Math.round(v*(a-first)/(last-first)*1e6))/1e6;
+            e[field+'Days']+=(b-a)/day;
+          }
+        }if(e.costDays)kinds[kind]=e;
+      }months.push({month:new Date(start).toISOString().slice(0,7),days:(end-start)/day,kinds});
+    }return months;
   }
+
+  #openEnergy(){window.history.pushState(null,'','/energy');window.dispatchEvent(new CustomEvent('location-changed',{detail:{replace:false}}));}
 
   #changeText(percent) {
     if (!Number.isFinite(percent)) return null;
@@ -653,8 +674,14 @@ class FaturaPanel extends HTMLElement {
   }
 
   #summaryTab() {
-    const t = this.#t;
-    const summaries = this.#summaries();
+    const t=this.#t,history=this.#monthlyHistory(),current=history.at(-1),tr=this.#lang==='tr';
+    if(!this.#data.bills.length) {
+    return [h('section.surface', null, h('h2', null, t.none),
+      h('p.muted', null, t.noneHelp),
+      h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add),
+        h('button', { key: 'go-import', onclick: () => this.#go('transfer') }, t.import)))];
+    }
+    const months=history.slice(-12).map(m=>({month:m.month,partial:KINDS.some(k=>m.kinds[k]?.costDays!==m.days),costs:Object.fromEntries(Object.entries(m.kinds).map(([k,v])=>[k,v.cost]))}));
     const icons = {
       gas: 'M12 3c1 5 6 7 6 12a6 6 0 1 1-12 0c0-2 1-4 3-6-1 4 1 5 2 5 2-1 3-4 1-11Z',
       electricity: 'm13 2-9 12h7l-1 8 10-12h-7l1-8Z',
@@ -670,44 +697,42 @@ class FaturaPanel extends HTMLElement {
       svg.append(path);
       return svg;
     };
-    const cards = summaries.map(({ kind, last }) => {
-      const line = (label, value) => h('div.row', null, h('span.muted', null, label), h('b', null, value));
-      const compared = (label, percent) => Number.isFinite(percent)
-        && h('div.comparison', null, h('span.muted', null, label), this.#changeBadge(percent));
-      return h('section.surface', null,
-        h('h2.utility-heading', null, h(`span.utility-icon.${kind}`, { 'aria-hidden': 'true' },
-          icon(kind)), t.kinds[kind]),
-        h('div', null, h('div.big', null, this.#money(Number(last.cost))),
-          h('p.muted', null, `${this.#day(last.first_reading)} – ${this.#day(last.last_reading)} · ${t.days(last.days)}`)),
-        h('div.metric-grid', null,
-          h('div.metric', null, h('span.muted', null, t.use), h('strong', null, `${this.#number(last.amount)} ${last.unit}`)),
-          h('div.metric', null, h('span.muted', null, t.daily), h('strong', null, `${this.#number(last.daily_amount)} ${last.unit}`),
-            h('span.muted', null, t.perDay(this.#money(last.daily_cost))))),
-        last.unit_price !== null && line(t.unitPrice, `${this.#money(last.unit_price)} / ${last.unit}`),
-        compared(t.yearlyUse, last.year_change));
+
+    const cards=KINDS.map(kind=>{
+      const month = [...history].reverse().find(m => m.kinds[kind]);
+      const entry = month?.kinds[kind];
+      const monthLabel = month ? this.#date(month.month + '-01', { month: 'long', year: 'numeric' }) : '–';
+      const fresh = month?.month === current.month;
+      const complete = entry && entry.costDays === month.days;
+      const periodClass = fresh && complete ? '.current' : '.older';
+      const heading = h('h2.utility-heading', null,
+        h(`span.utility-icon.${kind}`, {'aria-hidden':'true'}, icon(kind)), t.kinds[kind],
+        h('span.card-period' + periodClass, { title: fresh && complete ? (tr?'Güncel ay':'Current month') : (tr?'Son mevcut dönem':'Latest available period') }, monthLabel));
+      if (!entry) return h('section.surface', null, heading, h('div.waiting', null, '–'),
+        h('p.muted', null, tr ? 'Fatura kaydı yok' : 'No bills available'));
+      const index = history.indexOf(month), previous = history[index - 1], yearAgo = history[index - 12];
+      const knownTotal = KINDS.reduce((sum, k) => sum + this.#minorUnits(month.kinds[k]?.cost ?? 0), 0);
+      const percent = cents => knownTotal > 0 ? new Intl.NumberFormat(this.#locale, { style:'percent', maximumFractionDigits:1 }).format(cents / knownTotal) : '–';
+      const cost=this.#minorUnits(entry.cost)/100,full=entry.costDays===month.days,unit=kind==='electricity'?'kWh':'m³',basis=kind==='gas'&&entry.energyDays===entry.costDays?entry.energy:entry.consumption,priceUnit=kind==='gas'&&entry.energyDays===entry.costDays?'kWh':unit;
+      const field=kind==='gas' && entry.energyDays===entry.costDays && entry.consumptionDays!==entry.costDays ? 'energy' : 'consumption'; const amount=entry[field+"Days"]===entry.costDays?entry[field]:null,daily=amount!==null?amount/entry.costDays:null,before=previous?.kinds[kind],old=yearAgo?.kinds[kind]; const displayUnit=field==="energy"?"kWh":unit;
+      const change=(a,b)=>b>0?(a/b-1)*100:null;
+      const pc=full&&entry[field+"Days"]===month.days&&before&&previous&&before[field+"Days"]===previous.days?change(daily,before[field]/previous.days):null;
+      const yc=full&&entry[field+"Days"]===month.days&&old&&yearAgo&&old[field+"Days"]===yearAgo.days?change(amount,old[field]):null;
+      const compared=(title,value)=>h('div.comparison',null,h('span.muted',null,title),this.#changeBadge(value)??h('span.muted',null,'–'));
+      return h('section.surface',null,heading,h('div',null,h('div.big',null,this.#money(cost)),
+        h('p.muted.share',null,`${tr?this.#date(month.month+'-01',{month:'long'})+' toplamındaki pay':'Share of '+this.#date(month.month+'-01',{month:'long'})+' total'}: ${percent(this.#minorUnits(cost))}`),!full&&h('p.muted',null,tr?`Kısmi dönem · ${entry.costDays}/${month.days} gün`:`Partial month · ${entry.costDays}/${month.days} days`)),
+        h('div.metric-grid',null,h('div.metric',null,h('span.muted',null,t.use),h('strong',null,amount===null?'–':`${this.#number(amount)} ${displayUnit}`),kind==='gas'&&field!=='energy'&&entry.energyDays===entry.costDays?h('span.muted',null,`${this.#number(entry.energy)} kWh`):null),
+          h('div.metric',null,h('span.muted',null,t.daily),h('strong',null,daily===null?'–':`${this.#number(daily)} ${displayUnit}`),h('span.muted',null,t.perDay(this.#money(cost/entry.costDays))))),
+        h('div.row',null,h('span.muted',null,t.unitPrice),h('b',null,basis>0&&(priceUnit===unit?entry.consumptionDays:entry.energyDays)===entry.costDays?`${this.#money(cost/basis)} / ${priceUnit}`:'–')),
+        compared(tr?'Önceki ay (günlük tüketim)':'Previous month (daily use)',pc),compared(tr?'Geçen yıl aynı ay':'Same month last year',yc));
     });
-    if (cards.length) {
-      const months = this.#data.months;
-      const range = months.length ? `${this.#date(`${months[0].month}-01`, { month: 'short', year: 'numeric' })} – ${this.#date(`${months.at(-1).month}-01`, { month: 'short', year: 'numeric' })}` : null;
-      const chart = this.#chartCard();
-      const columnClass = cards.length === 1 ? '.single' : cards.length === 2 ? '.double' : '';
-      return [h('div.overview-heading', null, h('p.muted', null, t.overview), range && h('span.period-label.muted', null, range)),
-        this.#energyLink(), h(`div.overview-columns${columnClass}`, null, cards),
-        h(`div.overview-analytics${chart ? '' : '.distribution-only'}`, null, chart, this.#distributionCard(months))];
-    }
-    return [h('section.surface', null, h('h2', null, t.none),
-      h('p.muted', null, t.noneHelp),
-      h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add),
-        h('button', { key: 'go-import', onclick: () => this.#go('transfer') }, t.import))),
-    this.#energyLink()];
+    return [h('div.overview-heading',null,h('h2',null,tr?'Son faturalar':'Latest bills'),h('span.muted',null,tr?'Takvim ayı toplamları':'Calendar-month totals')),h('div.overview-columns',null,cards),
+      h('div.overview-analytics',null,this.#chartCard(months),this.#distributionCard(months)),this.#comparisonCard(history)];
   }
 
   #distributionCard(months) {
     const t = this.#t;
-    const month = [...months].reverse().find(item => !item.partial && KINDS.every(kind => Number.isFinite(item.costs[kind])));
-    if (!month) return h('section.surface', null, h('h2', null, t.distribution), h('p.muted', null, t.distributionMissing));
-    // Use the same rounded minor units as the monthly chart and table.
-    const parts = STACK.map(kind => ({ kind, cents: this.#minorUnits(month.costs[kind]) }));
+    const parts=STACK.map(kind=>({kind,cents:months.reduce((sum,month)=>sum+this.#minorUnits(month.costs[kind]??0),0)}));
     const total = parts.reduce((sum, item) => sum + item.cents, 0);
     let start = 0;
     const stops = parts.filter(item => item.cents > 0).map(item => {
@@ -719,25 +744,12 @@ class FaturaPanel extends HTMLElement {
     const background = total > 0 && stops.length ? `conic-gradient(${stops.join(', ')}, var(--track) ${Math.min(100, start)}% 100%)` : 'var(--track)';
     const percentage = cents => total > 0 ? new Intl.NumberFormat(this.#locale, { style: 'percent', maximumFractionDigits: 1 }).format(cents / total) : '–';
     return h('section.surface', null,
-      h('div', null, h('h2', null, t.distribution), h('p.muted', null,
-        `${this.#date(`${month.month}-01`, { month: 'long', year: 'numeric' })} · ${t.distributionSubtitle}`)),
+      h('div', null, h('h2', null, t.distribution), h('p.muted', null, t.distributionSubtitle)),
       h('div.distribution-ring', { style: `background: ${background}` }, h('div.ring-center', null,
         h('span.muted', null, t.total), h('b', null, this.#money(total / 100)))),
       ...parts.map(item => h('div.breakdown-row', null,
         h('span.breakdown-label', null, h(`span.dot.${item.kind}`, { 'aria-hidden': 'true' }), t.kinds[item.kind]),
         h('b', null, this.#money(item.cents / 100)), h('span.muted', null, percentage(item.cents)))));
-  }
-
-  #energyLink() {
-    const t = this.#t;
-    const open = () => {
-      window.history.pushState(null, '', '/energy');
-      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
-    };
-    return h('section.surface.energy-ready', null,
-      h('div.energy-copy', null, h('p', null, h('b', null, t.energyTitle)),
-        h('p.muted', null, t.energyHint)),
-      h('button.quiet', { key: 'energy-open', onclick: open }, t.energyOpen));
   }
 
   #energyCard() {
@@ -786,10 +798,10 @@ class FaturaPanel extends HTMLElement {
     return Math.round(Number(new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)) * 100);
   }
 
-  /** Stacked bars of the cost per calendar month, with a tooltip and the same figures as a table. */
-  #chartCard() {
+  /** Stacked bars of the cost per calendar month, with a tooltip. */
+  #chartCard(sourceMonths) {
     const t = this.#t;
-    const months = this.#data.months.map(month => ({ ...month, costs: Object.fromEntries(
+    const months = sourceMonths.map(month => ({ ...month, costs: Object.fromEntries(
       Object.entries(month.costs).map(([kind, value]) => [kind, this.#minorUnits(value) / 100])) }));
     if (!months.length) return null;
     const available = STACK.filter(kind => months.some(month => month.costs[kind] !== undefined));
@@ -797,7 +809,6 @@ class FaturaPanel extends HTMLElement {
     const kinds = available.filter(kind => !this.#chartHidden.has(kind));
     const totalFor = (month, types) => types.reduce((sum, kind) => sum + this.#minorUnits(month.costs[kind] ?? 0), 0) / 100;
     const total = month => totalFor(month, kinds);
-    const totalAll = month => totalFor(month, available);
     const incomplete = month => month.partial || available.some(kind => month.costs[kind] === undefined);
     const totalLabel = kinds.length === available.length ? t.total : t.visibleTotal;
     const spansYears = months[0].month.slice(0, 4) !== months.at(-1).month.slice(0, 4);
@@ -832,15 +843,6 @@ class FaturaPanel extends HTMLElement {
       return column;
     });
 
-    const table = h('table', null,
-      h('thead', null, h('tr', null, h('th', { scope: 'col' }, t.month),
-        available.map(kind => h('th', { scope: 'col' }, t.kinds[kind])), h('th', { scope: 'col' }, t.total))),
-      h('tbody', null, [...months].reverse().map(month => h('tr', null,
-        h('th', { scope: 'row' },
-          this.#date(`${month.month}-01`, { month: 'short', year: 'numeric' }) + (incomplete(month) ? ' *' : '')),
-        available.map(kind => h('td', null, month.costs[kind] === undefined ? '–' : this.#money(month.costs[kind]))),
-        h('td', null, incomplete(month) ? `${this.#money(totalAll(month))} · ${t.partialTotal}` : this.#money(totalAll(month)))))));
-
     return h('section.surface', null,
       h('div', null, h('h2', null, t.chart), h('p.muted', null, t.chartSubtitle)),
       h('div.legend', null, available.map(kind => h('button', { type: 'button', key: `legend-${kind}`,
@@ -855,8 +857,34 @@ class FaturaPanel extends HTMLElement {
           h('div.grid', { 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i', null))),
           h('div.cols', { onpointerleave: hide }, columns),
           tip)),
-      months.some(incomplete) && h('p.muted', null, t.partial),
-      this.#fold('table', '', h('span.label', null, t.table), h('div.scroll', null, kinds.length !== available.length && h('p.muted', null, t.allKinds), table)));
+      months.some(incomplete) && h('p.muted', null, t.partial));
+  }
+
+  #comparisonCard(history) {
+    const t=this.#t,tr=this.#lang==='tr',kind=this.#comparisonKind,mode=this.#comparisonMode,volumeAvailable=history.some(m=>m.kinds[kind]?.consumptionDays===m.days),field=kind==='gas'&&!volumeAvailable?'energy':'consumption',unit=field==='energy'? 'kWh':kind==='electricity'?'kWh':'m³';
+    const years=[...new Set(history.map(m=>m.month.slice(0,4)))].slice(-3),colors=['#d4c4f4','#aa91dd','#8264c3'];
+    const rows=Array.from({length:12},(_,i)=>({month:i+1,values:years.map(y=>{
+      const item=history.find(m=>m.month===`${y}-${String(i+1).padStart(2,'0')}`),entry=item?.kinds[kind];
+      if(!entry||entry[mode==='cost'?'costDays':field+'Days']!==item.days)return null;
+      return mode==='cost'?this.#minorUnits(entry.cost)/100:entry[field];
+    })}));
+    const top=ceiling(Math.max(1,...rows.flatMap(row=>row.values.filter(v=>v!==null))));
+    const fmt=value=>value===null?'–':mode==='cost'?this.#money(value):`${this.#number(value)} ${unit}`;
+    const label=row=>this.#date(`2026-${String(row.month).padStart(2,'0')}-01`,{month:'short'});
+    const tip=h('div.tip',{hidden:true});
+    const show=(row,column)=>{tip.replaceChildren(h('b',null,label(row)),...row.values.map((value,j)=>h('div',null,h('span.dot',{style:`background:${colors[j]}`}),h('span',null,years[j]),h('span',null,fmt(value)))));tip.hidden=false;const room=tip.parentElement.offsetWidth-tip.offsetWidth;tip.style.left=`${Math.max(0,Math.min(column.offsetLeft+column.offsetWidth+4,room))}px`;};
+    const hide=()=>{tip.hidden=true;};
+    const columns=rows.map(row=>{const column=h('button',{type:'button',key:`compare-month-${row.month}`,'aria-label':row.values.map((v,i)=>`${years[i]}: ${fmt(v)}`).join(', '),onpointerenter:()=>show(row,column),onfocus:()=>show(row,column),onblur:hide,onclick:()=>show(row,column)},
+      h('span.year-group',null,row.values.map((value,i)=>h(`span.year-bar${value===null?'.missing':''}`,{style:`--year:${colors[i]};height:${value===null?0:value/top*204}px`}))),h('small',null,label(row)));return column;});
+    const choose=(value,key)=>{if(key==='kind')this.#comparisonKind=value;else this.#comparisonMode=value;this.#want=`comparison-${key}-${value}`;this.#draw();};
+    const table=h('table',null,h('thead',null,h('tr',null,h('th',null,t.month),years.map(y=>h('th',null,y)))),
+      h('tbody',null,rows.map(row=>h('tr',null,h('th',null,label(row)),row.values.map(v=>h('td',null,fmt(v)))))));
+    const body=h('div',null,h('div.comparison-controls',null,h('div.year-controls',null,KINDS.map(k=>h('button',{key:`comparison-kind-${k}`,'aria-pressed':String(kind===k),onclick:()=>choose(k,'kind')},h(`span.dot.${k}`),t.kinds[k]))),h('div.year-controls',null,[['cost',tr?'Tutar':'Cost'],['use',tr?'Tüketim':'Use']].map(([v,label])=>h('button',{key:`comparison-mode-${v}`,'aria-pressed':String(mode===v),onclick:()=>choose(v,'mode')},label)))),
+      h('div.chart',null,h('div.axis',{'aria-hidden':'true'},[1,.8,.6,.4,.2,0].map(f=>h('span',null,mode==='cost'?this.#money(top*f,top<5?2:0):fmt(top*f)))),h('div.plot',null,h('div.grid',null,Array.from({length:6},()=>h('i',null))),h('div.cols',{onpointerleave:hide},columns),tip)),
+      h('div.legend.year-legend',null,years.map((y,j)=>h('span',null,h('span.dot',{style:`--year:${colors[j]}`}),y))),
+      h('p.muted',null,tr?'* Tamamlanmamış aylar karşılaştırılmaz.':'* Incomplete months are not compared.'),
+      this.#fold('comparison-table','',h('span.label',null,t.table),h('div.scroll',null,table)));
+    return this.#fold('comparison-history','.surface.folded',h('span.label',null,h('b',null,tr?'Son üç yılın karşılaştırması':'Last three years'),h('span.muted',null,years.join(' · '))),body);
   }
 
   // Bills
