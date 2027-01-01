@@ -8,7 +8,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 
-from .bills import BillError, changes, describe, export_csv, gaps, monthly_costs, parse_csv, year_change
+from .bills import BillError, describe, export_csv, gaps, monthly_costs, parse_csv, stream_key, year_change
 from .const import DOMAIN, NAME, PANEL_PATH
 from .energy import async_energy
 
@@ -22,6 +22,7 @@ _BILL = vol.Schema({
     vol.Required("first_reading"): str, vol.Required("last_reading"): str,
     vol.Optional("unit"): str, vol.Optional("consumption"): str,
     vol.Optional("energy"): str, vol.Required("cost"): str,
+    vol.Optional("subscription"): str,
 })
 
 
@@ -56,8 +57,9 @@ def _overview(stored, currency):
     shown, seen = [], set()
     for bill in bills:
         item = describe(bill)
-        if bill["kind"] not in seen:  # only the newest of each kind is compared
-            seen.add(bill["kind"])
+        key = stream_key(bill)
+        if key not in seen:  # compare the newest bill of each subscription only
+            seen.add(key)
             item["year_change"] = year_change(stored, bill)
         shown.append(item)
     return {"currency": currency, "bills": shown, "months": monthly_costs(stored), "gaps": gaps(stored)}
@@ -102,15 +104,18 @@ async def ws_delete(hass, connection, msg):
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "fatura/import", vol.Required("csv"): str,
-                                  vol.Required("apply"): bool})
+                                  vol.Required("apply"): bool,
+                                  vol.Optional("legacy_mode", default="protect"): str,
+                                  vol.Optional("preview_token"): str})
 @websocket_api.async_response
 async def ws_import(hass, connection, msg):
     async def action():
         manager = _manager(hass)
-        incoming = await hass.async_add_executor_job(parse_csv, msg["csv"], manager.today())
-        rows = changes(manager.bills, incoming)
-        result = await manager.import_bills(incoming, apply=msg["apply"])
-        return result | {"rows": rows[:200]}
+        incoming = await hass.async_add_executor_job(
+            parse_csv, msg["csv"], manager.today(), msg["legacy_mode"] == "assign")
+        return await manager.import_bills(incoming, apply=msg["apply"],
+                                          legacy_mode=msg["legacy_mode"],
+                                          preview_token=msg.get("preview_token"))
     await _answer(connection, msg, action)
 
 

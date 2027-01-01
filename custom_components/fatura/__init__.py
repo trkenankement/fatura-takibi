@@ -1,5 +1,7 @@
 """Fatura Takibi: utility bills split into days for the Energy dashboard."""
 import asyncio
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -17,7 +19,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import panel
-from .bills import SERIES, BillError, check, daily_series, load_bills, make_bill, merge
+from .bills import SERIES, BillError, check, daily_series, load_bills, make_bill, plan_import
 from .const import DOMAIN, PLATFORMS, SIGNAL_UPDATED, STORAGE_KEY, STORAGE_VERSION
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,10 +100,15 @@ class Manager:
     async def save(self, data):
         """Add a bill, or correct the one with the same id."""
         async with self.lock:
-            bill = make_bill(data, self.today())
-            others = [old for old in self.bills if old["id"] != bill["id"]]
-            if data.get("id") and len(others) == len(self.bills):
+            old = next((bill for bill in self.bills if bill["id"] == data.get("id")), None)
+            if data.get("id") and old is None:
                 raise BillError("missing")
+            # Older clients may omit the new optional field during an edit.
+            # An explicitly blank field clears the label; omission preserves it.
+            if old is not None and "subscription" not in data:
+                data = data | {"subscription": old.get("subscription", "")}
+            bill = make_bill(data, self.today())
+            others = [existing for existing in self.bills if existing["id"] != bill["id"]]
             await self._commit(check([*others, bill]))
 
     async def delete(self, bill_id):
@@ -111,13 +118,23 @@ class Manager:
                 raise BillError("missing")
             await self._commit(others)
 
-    async def import_bills(self, incoming, *, apply):
-        """Return how many bills an import adds and updates; write if ``apply``."""
+    async def import_bills(self, incoming, *, apply, legacy_mode="protect", preview_token=None):
+        """Plan and commit under the same lock; assignment requires the current preview."""
         async with self.lock:
-            bills, added, updated = merge(self.bills, incoming)
+            bills, added, updated, rows = plan_import(self.bills, incoming, legacy_mode=legacy_mode)
+            result = {"added": added, "updated": updated, "total": len(incoming), "rows": rows[:200]}
+            if legacy_mode == "assign":
+                # Generated incoming IDs change each time CSV is parsed; use the
+                # normalized rows without these IDs, plus the exact current ledger.
+                payload = [self.bills, [bill | {"id": None} for bill in incoming], legacy_mode]
+                token = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+                if apply and preview_token != token:
+                    raise BillError("import_stale")
+                if not apply:
+                    result["preview_token"] = token
             if apply and (added or updated):
                 await self._commit(bills)
-            return {"added": added, "updated": updated, "total": len(incoming)}
+            return result
 
 
 async def async_setup(hass, _config):
