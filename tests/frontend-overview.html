@@ -83,10 +83,22 @@ try {
  check(calls.map(c=>c.type).join(',')==='fatura/delete,fatura/list,fatura/energy','successful delete refreshes Energy status after bills');
  data={...valid,bills:valid.bills.filter(b=>b.id!=='electricity2026-12-01')};el=await mount('en',false);r=el.shadowRoot;
  check(r.querySelectorAll('.overview-columns .surface').length===3,'three cards even with one missing bill');
- check(text(r.querySelectorAll('.overview-columns .surface')[1]).includes('Waiting for bill'),'missing electricity clear');
- check(text(r.querySelectorAll('.overview-columns .surface')[1]).includes('Last available') && text(r.querySelectorAll('.overview-columns .surface')[1]).includes('250.00'),'last available bill displayed separately from December');
+ const electricCard=r.querySelectorAll('.overview-columns .surface')[1];
+ check(text(electricCard.querySelector('.card-period')).includes('November 2026'),'missing December electricity shows latest November');
+ check(text(electricCard.querySelector('.big')).includes('250.00'),'latest actual calendar month value replaces empty card');
+ check(text(electricCard.querySelector('.metric-grid')).includes('150 kWh'),'latest month shows consumption');
+ check(text(electricCard.querySelector('.share')).includes('35.7%')&&text(electricCard.querySelector('.share')).includes('November'),'November share uses November total, not December');
+ check(electricCard.querySelector('.card-period').classList.contains('older'),'previous month label is distinct');
+ check(r.querySelectorAll('.card-period.current').length===2,'current complete December cards highlighted');
  check(r.querySelector('.overview-analytics .cols button:last-child').getAttribute('aria-label').includes('Partial'),'partial month marked');
  check(!el.classList.contains('dark'),'light theme remains usable');
+ data={...valid,bills:[...valid.bills.filter(b=>b.id!=='electricity2026-12-01'),
+  bill('electricity','100',2,'kWh',null,'2026-10-01','2026-11-01'),
+  bill('electricity','150',3,'kWh',null,'2025-11-01','2025-12-01')]};
+ el=await mount('en',false);r=el.shadowRoot;
+ const fallbackCard=r.querySelectorAll('.overview-columns .surface')[1];
+ check(text(fallbackCard.querySelector('.comparison')).includes('158%'),'fallback compares daily November consumption to October');
+ check(text(fallbackCard.querySelectorAll('.comparison')[1]).includes('67%'),'fallback compares November to same month last year');
  data={...valid,bills:valid.bills.map(b=>b.kind==='gas'?{...b,consumption:null}:b)};el=await mount();r=el.shadowRoot;
  check(text(r.querySelector('.overview-columns .surface .metric-grid')).includes('kWh'),'gas with energy-only data retains original consumption');
  check(!text(r.querySelector('.overview-columns .surface .metric-grid')).includes('m³'),'energy-only does not invent volume');
