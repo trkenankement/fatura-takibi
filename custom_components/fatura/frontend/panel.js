@@ -69,7 +69,7 @@ const STRINGS = {
     energyOthers: kinds => `Dikkat: ${kinds} için panoda başka kaynak da var; ikisi toplanır.`,
     energyIncomplete: 'Dikkat: bazı doğal gaz faturalarında m³ ya da kWh eksik; panoda o günler boş kalır.',
     energyDone: 'Enerji panosu güncellendi.', energyPresent: 'Faturalarınız Enerji panosunda.',
-    energyOpen: 'Enerji panosunu aç',
+    energyOpen: 'Enerji panosunu aç', energyCheck: 'Enerji panosunu kontrol et',
     energyHint: 'Enerji panosu bugünü gösterir; faturalarınız için ay ya da yıl aralığını seçin.',
     importTitle: 'CSV dosyasından aktar', chooseFile: 'Dosya seçin', paste: 'ya da içeriğini yapıştırın',
     check: 'Kontrol et', apply: 'Aktar',
@@ -148,7 +148,7 @@ const STRINGS = {
     energyOthers: kinds => `Note: the dashboard has another source for ${kinds}; the two add up.`,
     energyIncomplete: 'Note: some gas bills lack m³ or kWh; those days stay empty in the dashboard.',
     energyDone: 'The Energy dashboard was updated.', energyPresent: 'Your bills are in the Energy dashboard.',
-    energyOpen: 'Open the Energy dashboard',
+    energyOpen: 'Open the Energy dashboard', energyCheck: 'Check Energy dashboard',
     energyHint: 'The dashboard opens on today; pick a month or a year to see your bills.',
     importTitle: 'Import a CSV file', chooseFile: 'Choose a file', paste: 'or paste its contents',
     check: 'Check', apply: 'Import',
@@ -480,13 +480,15 @@ class FaturaPanel extends HTMLElement {
   }
 
   async #fetch() {
-    const data = await this.#hass.callWS({ type: 'fatura/list' });
+    this.#data = await this.#hass.callWS({ type: 'fatura/list' });
+  }
+
+  async #fetchEnergy() {
     try {
       this.#energy = await this.#hass.callWS({ type: 'fatura/energy', apply: false });
     } catch {
-      this.#energy = null; // the card is left out; the bills still work
+      this.#energy = null; // the bills remain usable if Energy is unavailable
     }
-    this.#data = data;
   }
 
   async #load() {
@@ -532,6 +534,11 @@ class FaturaPanel extends HTMLElement {
       const result = await this.#hass.callWS(command);
       done(result);
       await this.#fetch();
+      if (command.type === 'fatura/save' || command.type === 'fatura/delete'
+          || (command.type === 'fatura/import' && command.apply)
+          || (command.type === 'fatura/energy' && command.apply)) {
+        await this.#fetchEnergy();
+      }
     } catch (error) {
       this.#fail(error);
       // Saved after all, or gone meanwhile: show what is really stored.
@@ -686,7 +693,7 @@ class FaturaPanel extends HTMLElement {
       const chart = this.#chartCard();
       const columnClass = cards.length === 1 ? '.single' : cards.length === 2 ? '.double' : '';
       return [h('div.overview-heading', null, h('p.muted', null, t.overview), range && h('span.period-label.muted', null, range)),
-        this.#energyCard(), h(`div.overview-columns${columnClass}`, null, cards),
+        this.#energyLink(), h(`div.overview-columns${columnClass}`, null, cards),
         h(`div.overview-analytics${chart ? '' : '.distribution-only'}`, null, chart, this.#distributionCard(summaries)),
         this.#insightsCard(summaries)];
     }
@@ -694,7 +701,7 @@ class FaturaPanel extends HTMLElement {
       h('p.muted', null, t.noneHelp),
       h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add),
         h('button', { key: 'go-import', onclick: () => this.#go('transfer') }, t.import))),
-    this.#energyCard()];
+    this.#energyLink()];
   }
 
   #distributionCard(summaries) {
@@ -735,6 +742,18 @@ class FaturaPanel extends HTMLElement {
     });
     return h('section.surface', null, h('div', null, h('h2', null, t.insights), h('p.muted', null, t.insightsSubtitle)),
       h('div.insight-grid', null, insights));
+  }
+
+  #energyLink() {
+    const t = this.#t;
+    const open = () => {
+      window.history.pushState(null, '', '/energy');
+      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+    };
+    return h('section.surface.energy-ready', null,
+      h('div.energy-copy', null, h('p', null, h('b', null, t.energyTitle)),
+        h('p.muted', null, t.energyHint)),
+      h('button.quiet', { key: 'energy-open', onclick: open }, t.energyOpen));
   }
 
   #energyCard() {
@@ -858,6 +877,10 @@ class FaturaPanel extends HTMLElement {
     return [
       h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add)),
       groups.length ? groups : h('p.muted', null, t.none),
+      h('div.actions', null, h('button.quiet', { key: 'energy-check', disabled: this.#busy,
+        onclick: () => void this.#send({ type: 'fatura/energy', apply: false },
+          result => { this.#energy = result; }) }, t.energyCheck)),
+      this.#energyCard(),
     ];
   }
 
