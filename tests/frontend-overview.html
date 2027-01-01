@@ -7,7 +7,7 @@ const checks=[];
 const check=(condition,name)=>{if(!condition)throw new Error(name);checks.push(name)};
 const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
 const NativeDate=Date;
-globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:['2027-01-01T12:00:00Z']))}static now(){return NativeDate.parse('2027-01-01T12:00:00Z')}};
+globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:['2027-01-06T12:00:00Z']))}static now(){return NativeDate.parse('2027-01-06T12:00:00Z')}};
 const bill=(kind,cost,daily,unit,year=null,start='2026-12-01',end='2027-01-01')=>({id:kind+start,kind,cost,amount:daily*30,daily_amount:daily,daily_cost:Number(cost)/30,days:30,unit,unit_price:daily?Number(cost)/(daily*30):null,year_change:year,first_reading:start,last_reading:end,consumption:String(daily*30),energy:kind==='gas'?String(daily*30*11):null});
 const valid={currency:'TRY',bills:[bill('gas','600.25',12,'m³'),bill('electricity','300.25',4,'kWh'),bill('water','99.50',.3,'m³'),bill('gas','400.00',6,'m³',null,'2026-11-01','2026-12-01'),bill('electricity','250.00',5,'kWh',null,'2026-11-01','2026-12-01'),bill('water','50.00',.3,'m³',null,'2026-11-01','2026-12-01'),bill('gas','200.00',4,'m³',null,'2025-12-01','2026-01-01')],months:[],gaps:[]};
 let data=valid,calls=[],energyUnavailable=false;const energy={add:[],remove:[],present:['gas','electricity','water'],legacy:[],others:[],incomplete:[]};
@@ -42,6 +42,10 @@ try {
  check(r.querySelector('.year-legend').previousElementSibling.classList.contains('chart'),'year legend after chart');
  check(getComputedStyle(r.querySelector('.year-legend')).justifyContent==='center','year legend centered');
  check(r.querySelectorAll('.year-group').length===12,'one monthly grouped chart');
+ check(r.querySelector('.comparison-controls').getBoundingClientRect().bottom+12<=r.querySelector('.comparison-controls + .chart').getBoundingClientRect().top,'controls and chart do not overlap');
+ const barGroup=r.querySelector('.year-group'),monthButton=r.querySelector('[data-key="compare-month-1"]');
+ check(barGroup.getBoundingClientRect().width>=monthButton.getBoundingClientRect().width*.75,'grouped bars use available column width');
+ check([...r.querySelectorAll('.year-bar')].every(x=>x.getBoundingClientRect().width>=3),'grouped bars remain visible on narrow screens');
  r.querySelector('[data-key="comparison-mode-use"]').click();await settle();
  check(r.querySelector('[data-key="compare-month-12"]').getAttribute('aria-label').includes('360'),'gas consumption amount');
  r.querySelector('[data-key="comparison-kind-electricity"]').click();await settle();
@@ -80,6 +84,7 @@ try {
  data={...valid,bills:valid.bills.filter(b=>b.id!=='electricity2026-12-01')};el=await mount('en',false);r=el.shadowRoot;
  check(r.querySelectorAll('.overview-columns .surface').length===3,'three cards even with one missing bill');
  check(text(r.querySelectorAll('.overview-columns .surface')[1]).includes('Waiting for bill'),'missing electricity clear');
+ check(text(r.querySelectorAll('.overview-columns .surface')[1]).includes('Last available') && text(r.querySelectorAll('.overview-columns .surface')[1]).includes('250.00'),'last available bill displayed separately from December');
  check(r.querySelector('.overview-analytics .cols button:last-child').getAttribute('aria-label').includes('Partial'),'partial month marked');
  check(!el.classList.contains('dark'),'light theme remains usable');
  data={...valid,bills:valid.bills.map(b=>b.kind==='gas'?{...b,consumption:null}:b)};el=await mount();r=el.shadowRoot;
@@ -88,6 +93,18 @@ try {
  data={currency:'TRY',bills:[],months:[],gaps:[]};el=await mount('tr');r=el.shadowRoot;
  check(r.querySelector('[data-key="add"]')&&r.querySelector('[data-key="go-import"]'),'empty state keeps existing actions');
  check(!r.querySelector('.distribution-ring'),'empty state has no invented figures');
+ // Two different reading dates spanning December: 4 days from the first
+ // bill and 27 from the second, not either whole invoice.
+ data={currency:'TRY',bills:[
+  {...bill('gas','300',1,'m³',null,'2026-11-05','2026-12-05'),consumption:'30',energy:'300'},
+  {...bill('gas','620',2,'m³',null,'2026-12-05','2027-01-05'),consumption:'62',energy:'620'},
+  {...bill('water','310',1,'m³',null,'2026-12-01','2027-01-01'),consumption:'31'}
+ ],months:[],gaps:[]};el=await mount('tr');r=el.shadowRoot;
+ check(text(r.querySelector('.overview-columns .surface .big')).includes('580,00'),'December gas cost prorates two crossing bills');
+ check(text(r.querySelector('.overview-columns .surface .metric-grid')).includes('58 m³'),'same coverage gas consumption prorated');
+ check(text(r.querySelector('.overview-columns .surface .share')).includes('%65,2'),'month share uses same December denominator');
+ check(r.querySelector('.overview-analytics .cols button:last-child').getAttribute('aria-label').includes('890,00'),'December chart and cards reconcile');
+ check(text(r.querySelector('.ring-center')).includes('1.150,00'),'12 month total reconciles with monthly allocation');
  data=valid;el=await mount('tr');r=el.shadowRoot;
  check(r.querySelectorAll('.overview-analytics .cols button').length===12,'full twelve-month history displays');
  check(r.querySelector('.stack').getBoundingClientRect().width >= (window.innerWidth<=520?10:24),'columns remain readable');
