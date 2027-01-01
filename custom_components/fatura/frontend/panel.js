@@ -320,7 +320,7 @@ thead th { color: var(--muted); }
 .overview .utility-heading { display: flex; align-items: center; gap: 9px; }
 .overview .card-period { margin-inline-start: auto; font-size: .8125rem; font-weight: 600; color: var(--muted); text-align: end; white-space: nowrap; }
 .overview .card-period.current { color: var(--down-text); background: var(--down-bg); border-radius: 4px; padding: 3px 6px; }
-.overview .card-period.older { color: var(--muted); border: var(--line); border-radius: 4px; padding: 2px 5px; }
+.overview .card-period.older { color: var(--up-text); background: var(--up-bg); border-radius: 4px; padding: 3px 6px; }
 .overview .utility-icon { color: var(--fill); background: color-mix(in srgb,var(--fill) 15%,transparent); border-radius: 6px;
   display: grid; place-items: center; width: 30px; height: 30px; flex: none; }
 .overview .utility-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
