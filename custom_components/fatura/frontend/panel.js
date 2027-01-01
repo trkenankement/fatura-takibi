@@ -49,7 +49,16 @@ const STRINGS = {
     consumption: unit => `Tüketim (${unit})`, cost: 'Tüketim bedeli, vergiler dahil',
     costHelp: 'Eski borç, güvence bedeli ve gecikme zammını tutara eklemeyin.',
     perDay: text => `günde ${text}`,
-    chart: 'Aylık tutar', total: 'Toplam', month: 'Ay', table: 'Tablo olarak göster',
+    chart: 'Aylık fatura tutarı', total: 'Toplam', month: 'Ay', table: 'Tablo olarak göster',
+    overview: 'Son faturalar ve dönemsel karşılaştırmalar', chartSubtitle: 'Fatura türlerine göre dağılım',
+    distribution: 'Son faturaların dağılımı', distributionSubtitle: 'En son fatura tutarları',
+    distributionHint: 'Dönemler farklı olabilir; bu toplam aylık tüketim toplamı değildir.',
+    insights: 'Dönem özeti', insightsSubtitle: 'Günlük ve yıllık tüketim karşılaştırmaları',
+    dailyUse: 'Önceki fatura (günlük tüketim)', yearlyUse: 'Geçen yıl aynı dönem',
+    unchanged: 'Değişmedi', noComparison: 'Karşılaştırma için yeterli veri yok.',
+    dailyCompared: change => `Önceki faturaya göre günlük tüketim: ${change}.`,
+    yearCompared: change => `Geçen yılın aynı dönemine göre tüketim: ${change}.`,
+    visibleTotal: 'Seçili türlerin toplamı', allKinds: 'Tablo tüm fatura türlerini gösterir.',
     partial: '* Ayın bütün günleri faturalı değil.',
     energyTitle: 'Enerji panosu',
     energyOffer: kinds => `${kinds} Enerji panosuna eklenebilir.`,
@@ -119,7 +128,16 @@ const STRINGS = {
     consumption: unit => `Use (${unit})`, cost: 'Charge for use, taxes included',
     costHelp: 'Leave out earlier debt, deposits and late fees.',
     perDay: text => `${text} a day`,
-    chart: 'Cost per month', total: 'Total', month: 'Month', table: 'Show as a table',
+    chart: 'Monthly bill cost', total: 'Total', month: 'Month', table: 'Show as a table',
+    overview: 'Latest bills and period comparisons', chartSubtitle: 'Breakdown by bill type',
+    distribution: 'Latest bill breakdown', distributionSubtitle: 'Latest bill amounts',
+    distributionHint: 'Bill periods may differ; this is not a calendar-month consumption total.',
+    insights: 'Period summary', insightsSubtitle: 'Daily and year-over-year consumption comparisons',
+    dailyUse: 'Previous bill (daily use)', yearlyUse: 'Same period last year',
+    unchanged: 'Unchanged', noComparison: 'Not enough data for a comparison.',
+    dailyCompared: change => `Daily use against the previous bill: ${change}.`,
+    yearCompared: change => `Use against the same period last year: ${change}.`,
+    visibleTotal: 'Total for selected types', allKinds: 'The table shows all bill types.',
     partial: '* Not every day of the month is billed.',
     energyTitle: 'Energy dashboard',
     energyOffer: kinds => `${kinds} can be added to the Energy dashboard.`,
@@ -148,6 +166,20 @@ const STACK = ['gas', 'water', 'electricity']; // bottom to top, the colour orde
 const UNITS = { gas: 'm³', electricity: 'kWh', water: 'm³' };
 const CSV_HEADER = 'fatura_turu; ilk_okuma_tarihi; son_okuma_tarihi; tuketim_miktari; tuketim_birimi; '
   + 'tuketim_bedeli_vergiler_dahil_tl; dogalgaz_enerji_kwh';
+
+// Load the locally bundled open-source font, without external requests.
+const overviewFont = 'Fatura Source Sans 3';
+if (typeof FontFace !== 'undefined' && document.fonts) {
+  const fontAssets = [
+    ['source-sans-3-latin-wght-normal.woff2', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+    ['source-sans-3-latin-ext-wght-normal.woff2', 'U+0100-02BA,U+02BD-02C5,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+20C2-20C6,U+20C8-20CC,U+20CE-20CF,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ];
+  for (const [file, unicodeRange] of fontAssets) {
+    const font = new FontFace(overviewFont, `url(${new URL(file, import.meta.url).href})`,
+      { weight: '200 900', display: 'swap', unicodeRange });
+    document.fonts.add(font);
+  }
+}
 
 const STYLE = `
 :host {
@@ -263,6 +295,67 @@ th, td { padding: var(--space-1) 0 var(--space-1) var(--space-2); border-top: va
 th:first-child, td:first-child { padding-left: 0; text-align: left; white-space: nowrap; }
 thead th { color: var(--muted); }
 .scroll { overflow-x: auto; padding-bottom: var(--space-2); }
+
+/* Overview only: compact cards, clearer charts and a measured comparison hierarchy. */
+.overview, .overview-header { --round: 7px; --round-small: 6px; font-family: 'Fatura Source Sans 3', var(--ha-font-family-body, Roboto, 'Noto Sans', sans-serif); }
+.overview { max-width: 1280px; --tile: #f7f9fb; --track: #e9edf3; --up-bg: #fdeceb; --up-text: #a52222;
+  --down-bg: #e8f5ec; --down-text: #21733a; --equal-bg: #eef1f6; --equal-text: #475569; }
+.overview-header .bar, .overview-header .tabs { max-width: 1280px; }
+:host(.dark) .overview, :host(.dark) .overview-header { --card: #1c2433; --text: #e6eaf2; --muted: #a3aebf;
+  --line: 1px solid #313c4f; --link: #82b6f5; --edge: #77849a; --gas: #e97638; --water: #4d9bf2; --electricity: #e1b340;
+  --tile: #212b3c; --track: #323d51; --up-bg: #45262b; --up-text: #ffb3b3; --down-bg: #1d3b2a; --down-text: #72cf90;
+  --equal-bg: #2d384b; --equal-text: #c3ccda; color: var(--text); background: #141a26; }
+.overview h2 { font-size: 1.0625rem; font-weight: 650; }
+.overview .big { font-weight: 650; letter-spacing: -.02em; line-height: 1.15; }
+.overview .overview-heading { display: flex; gap: var(--space-3); justify-content: space-between; align-items: center; }
+.overview .energy-ready { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding-block: 10px; }
+.overview .energy-copy { flex: 1 1 18rem; }
+.overview .energy-copy b { font-weight: 650; }
+.overview .period-label { padding: 5px 10px; border: var(--line); border-radius: 6px; background: var(--card); white-space: nowrap; }
+.overview .overview-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--space-3); }
+.overview .overview-columns.single { grid-template-columns: minmax(0,1fr); }
+.overview .overview-columns.double { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.overview .utility-heading { display: flex; align-items: center; gap: 9px; }
+.overview .utility-icon { color: var(--fill); background: color-mix(in srgb,var(--fill) 15%,transparent); border-radius: 6px;
+  display: grid; place-items: center; width: 30px; height: 30px; flex: none; }
+.overview .utility-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.overview .metric-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.overview .metric { display: grid; align-content: start; border-left: 2px solid var(--divider-color,#65738a); padding-left: 9px; }
+.overview .metric strong { font-size: 1.0625rem; font-weight: 650; overflow-wrap: anywhere; }
+.overview .comparison { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.overview .delta { font-size: .8125rem; font-weight: 650; text-align: right; border-radius: 4px; padding: 3px 7px; white-space: nowrap; }
+.overview .delta.up { color: var(--up-text); background: var(--up-bg); }
+.overview .delta.down { color: var(--down-text); background: var(--down-bg); }
+.overview .delta.equal { color: var(--equal-text); background: var(--equal-bg); }
+.overview .overview-analytics { display: grid; grid-template-columns: minmax(0,2.1fr) minmax(0,1fr); gap: var(--space-3); }
+.overview .overview-analytics.distribution-only { grid-template-columns: minmax(0,1fr); }
+.overview .legend button { min-height: var(--touch); border-radius: 4px; padding: 4px 9px; font-size: .8125rem; font-weight: 500; }
+.overview .legend button[aria-pressed=false] { opacity: .65; text-decoration: line-through; }
+.overview .legend button:disabled { opacity: 1; cursor: default; }
+.overview .axis, .overview .grid, .overview .stack { height: 208px; }
+.overview .cols button { grid-template-rows: 208px auto; }
+.overview .stack { width: 30px; }
+.overview .distribution-ring { width: 152px; height: 152px; border-radius: 50%; margin-inline: auto; display: grid; place-items: center; padding: 17px; }
+.overview .ring-center { background: var(--card); border-radius: 50%; width: 100%; height: 100%; display: grid; place-content: center; text-align: center; }
+.overview .ring-center b { font-size: 1.22rem; font-weight: 650; overflow-wrap: anywhere; max-width: 116px; }
+.overview .breakdown-row { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(42px,auto); gap: 8px; border-top: var(--line); padding-top: 8px; font-size: .875rem; }
+.overview .breakdown-label { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.overview .breakdown-row > :last-child { text-align: right; }
+.overview .insight-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: var(--space-3); }
+.overview .insight { padding: 11px 12px; border: var(--line); border-radius: 5px; background: var(--tile); }
+.overview .insight h3 { margin: 0 0 4px; font-size: .9375rem; font-weight: 650; display: flex; align-items: center; gap: 7px; }
+.overview .insight p { font-size: .875rem; color: var(--muted); }
+@media (max-width: 820px) {
+  .overview .overview-columns, .overview .overview-columns.double, .overview .overview-analytics { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 520px) {
+  .overview { padding: 12px; }
+  .overview .overview-heading { align-items: flex-start; flex-wrap: wrap; }
+  .overview .metric-grid { gap: 8px; }
+  .overview .comparison { flex-wrap: wrap; }
+  .overview .stack { width: 12px; }
+  .overview .axis, .overview .grid, .overview .stack { height: 208px; }
+}
 `;
 
 /** A small element builder: h('button.primary', {onclick}, 'text', child). */
@@ -324,6 +417,7 @@ class FaturaPanel extends HTMLElement {
   #want = null; // where the keyboard should go with the next redraw
   #held = null; // where it was, while that control is disabled or gone
   #narrow = false;
+  #chartHidden = new Set();
   #started = false;
 
   constructor() {
@@ -508,9 +602,9 @@ class FaturaPanel extends HTMLElement {
         : this.#tab === 'bills' ? this.#billsTab() : this.#transferTab();
     this.shadowRoot.replaceChildren(
       h('style', null, STYLE),
-      h('header.top', null, h('div.bar', null, menu, h('h1', null, 'Fatura Takibi')),
+      h(this.#tab === 'summary' ? 'header.top.overview-header' : 'header.top', null, h('div.bar', null, menu, h('h1', null, 'Fatura Takibi')),
         h('div.tabs', { role: 'tablist', onkeydown: move }, tabs)),
-      h('main', null, message, page));
+      h(this.#tab === 'summary' ? 'main.overview' : 'main', null, message, page));
 
     this.#held = null;
     if (!focus) return;
@@ -527,32 +621,120 @@ class FaturaPanel extends HTMLElement {
 
   // Overview
 
-  #summaryTab() {
-    const t = this.#t;
-    const cards = KINDS.map(kind => {
+  /** Latest bill for each available kind, using the existing consumption comparison. */
+  #summaries() {
+    return KINDS.flatMap(kind => {
       const [last, previous] = this.#data.bills.filter(bill => bill.kind === kind);
-      if (!last) return null;
+      if (!last) return [];
       const change = previous?.unit === last.unit && previous.daily_amount
         ? (last.daily_amount / previous.daily_amount - 1) * 100 : null;
+      return [{ kind, last, change }];
+    });
+  }
+
+  #changeText(percent) {
+    if (!Number.isFinite(percent)) return null;
+    const rounded = Math.round(Math.abs(percent));
+    return rounded === 0 ? this.#t.unchanged : this.#t.change(this.#number(rounded, 0), percent < 0);
+  }
+
+  #changeBadge(percent) {
+    const text = this.#changeText(percent);
+    if (text === null) return null;
+    const tone = Math.round(Math.abs(percent)) === 0 ? 'equal' : percent < 0 ? 'down' : 'up';
+    const arrow = { equal: '=', down: '↓', up: '↑' }[tone];
+    return h(`span.delta.${tone}`, null, h('span', { 'aria-hidden': 'true' }, `${arrow} `), text);
+  }
+
+  #summaryTab() {
+    const t = this.#t;
+    const summaries = this.#summaries();
+    const icons = {
+      gas: 'M12 3c1 5 6 7 6 12a6 6 0 1 1-12 0c0-2 1-4 3-6-1 4 1 5 2 5 2-1 3-4 1-11Z',
+      electricity: 'm13 2-9 12h7l-1 8 10-12h-7l1-8Z',
+      water: 'M12 2c3 5 7 9 7 13a7 7 0 0 1-14 0c0-4 4-8 7-13Z M8 15a4 4 0 0 0 4 4',
+    };
+    const icon = kind => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', icons[kind]);
+      svg.append(path);
+      return svg;
+    };
+    const cards = summaries.map(({ kind, last, change }) => {
       const line = (label, value) => h('div.row', null, h('span.muted', null, label), h('b', null, value));
-      const compared = (label, percent) => percent !== null && percent !== undefined
-        && line(label, t.change(this.#number(Math.abs(percent), 0), percent < 0));
+      const compared = (label, percent) => Number.isFinite(percent)
+        && h('div.comparison', null, h('span.muted', null, label), this.#changeBadge(percent));
       return h('section.surface', null,
-        h('h2', null, t.kinds[kind]),
+        h('h2.utility-heading', null, h(`span.utility-icon.${kind}`, { 'aria-hidden': 'true' },
+          icon(kind)), t.kinds[kind]),
         h('div', null, h('div.big', null, this.#money(Number(last.cost))),
           h('p.muted', null, `${this.#day(last.first_reading)} – ${this.#day(last.last_reading)} · ${t.days(last.days)}`)),
-        line(t.use, `${this.#number(last.amount)} ${last.unit}`),
-        line(t.daily, `${this.#number(last.daily_amount)} ${last.unit} · ${this.#money(last.daily_cost)}`),
+        h('div.metric-grid', null,
+          h('div.metric', null, h('span.muted', null, t.use), h('strong', null, `${this.#number(last.amount)} ${last.unit}`)),
+          h('div.metric', null, h('span.muted', null, t.daily), h('strong', null, `${this.#number(last.daily_amount)} ${last.unit}`),
+            h('span.muted', null, t.perDay(this.#money(last.daily_cost))))),
         last.unit_price !== null && line(t.unitPrice, `${this.#money(last.unit_price)} / ${last.unit}`),
-        compared(t.previous, change),
-        compared(t.lastYear, last.year_change));
-    }).filter(Boolean);
-    if (cards.length) return [this.#energyCard(), h('div.columns', null, cards), this.#chartCard()];
+        compared(t.dailyUse, change), compared(t.yearlyUse, last.year_change));
+    });
+    if (cards.length) {
+      const months = this.#data.months;
+      const range = months.length ? `${this.#date(`${months[0].month}-01`, { month: 'short', year: 'numeric' })} – ${this.#date(`${months.at(-1).month}-01`, { month: 'short', year: 'numeric' })}` : null;
+      const chart = this.#chartCard();
+      const columnClass = cards.length === 1 ? '.single' : cards.length === 2 ? '.double' : '';
+      return [h('div.overview-heading', null, h('p.muted', null, t.overview), range && h('span.period-label.muted', null, range)),
+        this.#energyCard(), h(`div.overview-columns${columnClass}`, null, cards),
+        h(`div.overview-analytics${chart ? '' : '.distribution-only'}`, null, chart, this.#distributionCard(summaries)),
+        this.#insightsCard(summaries)];
+    }
     return [h('section.surface', null, h('h2', null, t.none),
       h('p.muted', null, t.noneHelp),
       h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add),
         h('button', { key: 'go-import', onclick: () => this.#go('transfer') }, t.import))),
     this.#energyCard()];
+  }
+
+  #distributionCard(summaries) {
+    const t = this.#t;
+    // Costs stored as decimal strings: sum integer minor units, not rounded shares.
+    const parts = STACK.flatMap(kind => {
+      const item = summaries.find(summary => summary.kind === kind);
+      return item ? [{ kind, cents: Math.round(Number(item.last.cost) * 100) }] : [];
+    });
+    const total = parts.reduce((sum, item) => sum + item.cents, 0);
+    let start = 0;
+    const stops = parts.filter(item => item.cents > 0).map(item => {
+      const end = start + item.cents / total * 100;
+      const stop = `var(--${item.kind}) ${start}% ${Math.min(100, end)}%`;
+      start = end;
+      return stop;
+    });
+    const background = total > 0 && stops.length ? `conic-gradient(${stops.join(', ')}, var(--track) ${Math.min(100, start)}% 100%)` : 'var(--track)';
+    const percentage = cents => total > 0 ? new Intl.NumberFormat(this.#locale, { style: 'percent', maximumFractionDigits: 1 }).format(cents / total) : '–';
+    return h('section.surface', null,
+      h('div', null, h('h2', null, t.distribution), h('p.muted', null, t.distributionSubtitle)),
+      h('div.distribution-ring', { style: `background: ${background}` }, h('div.ring-center', null,
+        h('span.muted', null, t.total), h('b', null, this.#money(total / 100)))),
+      ...parts.map(item => h('div.breakdown-row', null,
+        h('span.breakdown-label', null, h(`span.dot.${item.kind}`, { 'aria-hidden': 'true' }), t.kinds[item.kind]),
+        h('b', null, this.#money(item.cents / 100)), h('span.muted', null, percentage(item.cents)))),
+      h('p.muted', null, t.distributionHint));
+  }
+
+  #insightsCard(summaries) {
+    const t = this.#t;
+    const insights = summaries.map(({ kind, last, change }) => {
+      const daily = this.#changeText(change), yearly = this.#changeText(last.year_change);
+      const text = [daily && t.dailyCompared(daily), yearly && t.yearCompared(yearly)].filter(Boolean).join(' ');
+      return h('article.insight', null,
+        h('h3', null, h(`span.dot.${kind}`, { 'aria-hidden': 'true' }), t.kinds[kind]),
+        h('p', null, text || t.noComparison));
+    });
+    return h('section.surface', null, h('div', null, h('h2', null, t.insights), h('p.muted', null, t.insightsSubtitle)),
+      h('div.insight-grid', null, insights));
   }
 
   #energyCard() {
@@ -565,10 +747,11 @@ class FaturaPanel extends HTMLElement {
         window.history.pushState(null, '', '/energy');
         window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
       };
-      return h('section.surface', null, h('div.row.plain', null,
-        h('span.muted', null, plan.legacy?.length ? t.energyOld : t.energyPresent),
-        h('button.quiet', { key: 'energy-open', onclick: open }, t.energyOpen)),
-      h('p.muted', null, t.energyHint));
+      return h('section.surface.energy-ready', null,
+        h('div.energy-copy', null, h('p', null, h('b', null, t.energyTitle), ' · ',
+          h('span.muted', null, plan.legacy?.length ? t.energyOld : t.energyPresent)),
+          h('p.muted', null, t.energyHint)),
+        h('button.quiet', { key: 'energy-open', onclick: open }, t.energyOpen));
     }
     const ask = value => {
       this.#askEnergy = value;
@@ -601,8 +784,13 @@ class FaturaPanel extends HTMLElement {
     const t = this.#t;
     const months = this.#data.months;
     if (!months.length) return null;
-    const kinds = STACK.filter(kind => months.some(month => month.costs[kind] !== undefined));
+    const available = STACK.filter(kind => months.some(month => month.costs[kind] !== undefined));
+    if (available.every(kind => this.#chartHidden.has(kind))) this.#chartHidden.clear();
+    const kinds = available.filter(kind => !this.#chartHidden.has(kind));
     const total = month => kinds.reduce((sum, kind) => sum + (month.costs[kind] ?? 0), 0);
+    const totalAll = month => available.reduce((sum, kind) => sum + (month.costs[kind] ?? 0), 0);
+    const totalLabel = kinds.length === available.length ? t.total : t.visibleTotal;
+    const spansYears = months[0].month.slice(0, 4) !== months.at(-1).month.slice(0, 4);
     const top = ceiling(Math.max(...months.map(total)));
     const name = month => this.#date(`${month.month}-01`, { month: 'long', year: 'numeric' }) + (month.partial ? ' *' : '');
 
@@ -611,7 +799,7 @@ class FaturaPanel extends HTMLElement {
       tip.replaceChildren(h('b', null, name(month)),
         ...[...kinds].reverse().filter(kind => month.costs[kind] !== undefined).map(kind => h('div', null,
           h(`span.dot.${kind}`, null), h('span', null, t.kinds[kind]), h('span', null, this.#money(month.costs[kind])))),
-        h('div', null, h('span', null, t.total), h('b', null, this.#money(total(month)))));
+        h('div', null, h('span', null, totalLabel), h('b', null, this.#money(total(month)))));
       tip.hidden = false;
       // Beside the column, so that it does not cover the bar it describes.
       const room = tip.parentElement.offsetWidth - tip.offsetWidth;
@@ -624,36 +812,41 @@ class FaturaPanel extends HTMLElement {
     const columns = months.map(month => {
       const column = h('button', {
         type: 'button', key: `month-${month.month}`,
-        'aria-label': `${name(month)}: ${t.total} ${this.#money(total(month))}`,
+        'aria-label': `${name(month)}: ${totalLabel} ${this.#money(total(month))}`,
         onpointerenter: () => show(month, column), onfocus: () => show(month, column),
         onblur: hide, onclick: () => show(month, column),
       },
       h('span.stack', null, kinds.filter(kind => month.costs[kind] > 0).map(kind =>
-        h(`span.${kind}`, { style: `height: ${(month.costs[kind] / top) * 176}px` }))),
-      h('small', null, this.#date(`${month.month}-01`, { month: 'short' }) + (month.partial ? '*' : '')));
+        h(`span.${kind}`, { style: `height: ${(month.costs[kind] / top) * 204}px` }))),
+      h('small', null, this.#date(`${month.month}-01`, spansYears ? { month: 'short', year: '2-digit' } : { month: 'short' }) + (month.partial ? '*' : '')));
       return column;
     });
 
     const table = h('table', null,
       h('thead', null, h('tr', null, h('th', { scope: 'col' }, t.month),
-        kinds.map(kind => h('th', { scope: 'col' }, t.kinds[kind])), h('th', { scope: 'col' }, t.total))),
+        available.map(kind => h('th', { scope: 'col' }, t.kinds[kind])), h('th', { scope: 'col' }, t.total))),
       h('tbody', null, [...months].reverse().map(month => h('tr', null,
         h('th', { scope: 'row' },
           this.#date(`${month.month}-01`, { month: 'short', year: 'numeric' }) + (month.partial ? ' *' : '')),
-        kinds.map(kind => h('td', null, month.costs[kind] === undefined ? '–' : this.#money(month.costs[kind], 0))),
-        h('td', null, this.#money(total(month), 0))))));
+        available.map(kind => h('td', null, month.costs[kind] === undefined ? '–' : this.#money(month.costs[kind], 0))),
+        h('td', null, this.#money(totalAll(month), 0))))));
 
     return h('section.surface', null,
-      h('h2', null, t.chart),
-      h('div.legend', null, kinds.map(kind => h('span', null, h(`span.dot.${kind}`, null), t.kinds[kind]))),
+      h('div', null, h('h2', null, t.chart), h('p.muted', null, t.chartSubtitle)),
+      h('div.legend', null, available.map(kind => h('button', { type: 'button', key: `legend-${kind}`,
+        'aria-pressed': String(kinds.includes(kind)), disabled: kinds.length === 1 && kinds.includes(kind),
+        onclick: () => {
+          this.#chartHidden[this.#chartHidden.has(kind) ? 'delete' : 'add'](kind);
+          this.#draw();
+        } }, h(`span.dot.${kind}`, { 'aria-hidden': 'true' }), t.kinds[kind]))),
       h('div.chart', null,
-        h('div.axis', { 'aria-hidden': 'true' }, [top, top / 2, 0].map(value => h('span', null, this.#money(value, 0)))),
+        h('div.axis', { 'aria-hidden': 'true' }, [1, .8, .6, .4, .2, 0].map(fraction => h('span', null, this.#money(top * fraction, top < 5 ? 2 : 0)))),
         h('div.plot', null,
-          h('div.grid', { 'aria-hidden': 'true' }, h('i', null), h('i', null), h('i', null)),
+          h('div.grid', { 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i', null))),
           h('div.cols', { onpointerleave: hide }, columns),
           tip)),
       months.some(month => month.partial) && h('p.muted', null, t.partial),
-      this.#fold('table', '', h('span.label', null, t.table), h('div.scroll', null, table)));
+      this.#fold('table', '', h('span.label', null, t.table), h('div.scroll', null, kinds.length !== available.length && h('p.muted', null, t.allKinds), table)));
   }
 
   // Bills
