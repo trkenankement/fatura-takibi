@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## 2027.04
+
+- Genel ekran yalnızca yerel faturaları okur; Enerji panosu sorgusu fatura işlemlerinden sonra yapılır. Mevcut otomatik istatistik senkronizasyonu korunur.
+
 ## 2027.03
 
 - Genel görünümde yenilenen fatura kartları, aylık grafik filtreleri, son fatura dağılımı ve tüketim karşılaştırmaları.
