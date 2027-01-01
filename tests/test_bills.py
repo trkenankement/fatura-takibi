@@ -22,6 +22,20 @@ def make(**changes):
 
 
 class BillTests(unittest.TestCase):
+    def test_half_even_micro_shares_match_frontend_calendar_split(self):
+        # Identical fixture in frontend-overview.html: ties go down to an
+        # even 4 micro units for cost, and up to an even 6 for consumption.
+        from decimal import Decimal
+        bill = bills.make_bill({"kind": "water", "first_reading": "2026-12-31",
+                                "last_reading": "2027-01-02", "cost": "0.000009",
+                                "consumption": "0.000011"}, date(2027, 1, 10))
+        self.assertEqual(list(bills.daily_shares(bill, "cost")),
+                         [(date(2026, 12, 31), Decimal("0.000004")),
+                          (date(2027, 1, 1), Decimal("0.000005"))])
+        self.assertEqual(list(bills.daily_shares(bill, "consumption")),
+                         [(date(2026, 12, 31), Decimal("0.000006")),
+                          (date(2027, 1, 1), Decimal("0.000005"))])
+
     def test_bill_is_split_by_day_across_months(self):
         shares = list(bills.daily_shares(make(), "cost"))
         self.assertEqual((len(shares), shares[0][0], shares[-1][0]), (20, date(2026, 1, 22), date(2026, 2, 10)))
