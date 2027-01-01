@@ -63,6 +63,28 @@ class BillTests(unittest.TestCase):
                 make(**changes)
             self.assertEqual(error.exception.code, code)
 
+    def test_zero_cost_is_refused_in_form_and_csv(self):
+        for kind, unit, consumption, energy in (
+                ("gas", "m3", "0", "0"),
+                ("gas", "m3", "1", "11"),
+                ("gas", "kWh", "11", ""),
+                ("electricity", "kWh", "10", ""),
+                ("water", "m3", "0", "")):
+            for cost in ("0", "0,00", "0.000000"):
+                with self.subTest(kind=kind, unit=unit, cost=cost):
+                    with self.assertRaises(bills.BillError) as error:
+                        make(kind=kind, unit=unit, consumption=consumption, energy=energy, cost=cost)
+                    self.assertEqual((error.exception.code, error.exception.field), ("zero_cost", "cost"))
+                    row = f"{kind};2026-01-22;2026-02-11;{consumption};{unit};{cost};{energy}"
+                    with self.assertRaises(bills.BillError) as error:
+                        bills.parse_csv(f"{HEADER}\n{row}\n", TODAY)
+                    self.assertEqual((error.exception.code, error.exception.row), ("zero_cost", 2))
+        self.assertEqual(make(consumption="0", energy="0", cost="0,01")["cost"], "0.01")
+
+    def test_legacy_zero_cost_can_still_be_loaded(self):
+        old = make() | {"consumption": "0", "energy": "0", "cost": "0"}
+        self.assertEqual(bills.load_bills({"bills": [old]}), [old])
+
     def test_csv_and_reimport(self):
         text = (f"\ufeff{HEADER}\n"
                 "Doğalgaz;22.01.2026;11.02.2026;20;m3;300,00;200\n"

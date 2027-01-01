@@ -118,6 +118,8 @@ def make_bill(data, today, *, row=None, stored=False):
                 raise BillError("energy", field="energy")
             consumption = number(raw, "consumption")
         cost = number(data.get("cost"), "cost")
+        if not stored and cost == 0:
+            raise BillError("zero_cost", field="cost")
     except BillError as err:
         err.row = row
         raise
