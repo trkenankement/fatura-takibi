@@ -1,0 +1,57 @@
+{
+  "title": "Fatura Takibi",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Fatura Takibi",
+        "description": "Kenar çubuğuna Fatura Takibi panelini ekler."
+      }
+    },
+    "abort": {
+      "already_configured": "Zaten kurulu.",
+      "single_instance_allowed": "Zaten kurulu."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "electricity_cost": {
+        "name": "Elektrik son fatura"
+      },
+      "electricity_daily": {
+        "name": "Elektrik günlük ortalama"
+      },
+      "electricity_last_reading": {
+        "name": "Elektrik son okuma"
+      },
+      "gas_cost": {
+        "name": "Doğal gaz son fatura"
+      },
+      "gas_daily": {
+        "name": "Doğal gaz günlük ortalama"
+      },
+      "gas_last_reading": {
+        "name": "Doğal gaz son okuma"
+      },
+      "water_cost": {
+        "name": "Su son fatura"
+      },
+      "water_daily": {
+        "name": "Su günlük ortalama"
+      },
+      "water_last_reading": {
+        "name": "Su son okuma"
+      }
+    }
+  },
+  "exceptions": {
+    "damaged_file": {
+      "message": ".storage/fatura.bills okunamadı; dosya değiştirilmedi"
+    }
+  },
+  "issues": {
+    "damaged_file": {
+      "title": "Fatura dosyası bozuk",
+      "description": "Veri kaybolmasın diye Fatura Takibi açılmadı. `.storage/fatura.bills` dosyasını yedekten geri yükleyip `fatura.bills.corrupt.*` dosyasını silin ve entegrasyonu yeniden yükleyin. Yalnız `.corrupt` dosyasını silerseniz sıfırdan başlar; ilk kaydedilen fatura eski istatistiklerin yerini alır."
+    }
+  }
+}

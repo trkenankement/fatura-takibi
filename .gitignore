@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.storage/
+.env
+private/
+
+# Real bills never belong in this public repository.
+*.csv
+*.xls*
+*.ods
+!examples/fatura-ornek.csv

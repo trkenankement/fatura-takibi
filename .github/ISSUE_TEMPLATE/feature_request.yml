@@ -1,0 +1,38 @@
+name: "Özellik talebi / Feature request"
+description: "Yeni bir işlev veya iyileştirme önerin / Suggest an enhancement"
+title: "[Özellik / Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "Gerçek kişisel veri ve belgeleri paylaşmayın. / Do not share private data or documents."
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Sorun ve kullanım amacı / Problem and use case"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Önerilen sonuç / Desired outcome"
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: "Kabul ölçütleri / Acceptance criteria"
+      description: "Özellik ne zaman tamamlanmış sayılır? / How can we tell that it works?"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatifler veya kısıtlar / Alternatives or constraints (optional)"
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: "Gizlilik / Privacy"
+      options:
+        - label: "Kişisel belgeler veya gizli bilgiler eklemedim. / I have not included private documents or secrets."
+          required: true

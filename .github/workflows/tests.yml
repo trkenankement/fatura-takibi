@@ -1,0 +1,134 @@
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Validation only, beta from dev, or stable from main
+        required: true
+        type: choice
+        default: check
+        options: [check, beta, stable]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+jobs:
+  unit:
+    name: Unit tests and version checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - run: python -m unittest discover -s tests -v
+      - run: bash tools/test_prepare_version.sh && bash tools/test_release_plan.sh && bash tools/test_rollback_package.sh
+      - run: node --check custom_components/fatura/frontend/panel.js
+  hassfest:
+    name: Hassfest validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # home-assistant/actions publishes no release tags; pinned to master.
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master
+  hacs:
+    name: Marketplace validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # hacs/action reads the repository itself through the GitHub API.
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: integration
+          # The integration has no entry in home-assistant/brands.
+          ignore: brands
+  smoke:
+    name: Home Assistant Core tests (minimum)
+    # Sets up the integration in a real Home Assistant 2026.10.0 with an
+    # in-memory Recorder, records bills through the panel's commands and unloads.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      # 0.13.371 pins homeassistant==2026.10.0, the oldest supported release.
+      # habluetooth 10 dropped a function the harness patches in every test.
+      - run: python -m pip install pytest-homeassistant-custom-component==0.13.371 habluetooth==7.2.1 home-assistant-frontend==20260930.2
+      - run: python -m pytest -v
+        working-directory: tests_ha
+  smoke-pinned:
+    name: Home Assistant Core tests (pinned)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - run: |
+          python -m pip install --no-deps -r requirements_test_ha_harness.txt
+          python -m pip install -r requirements_test_ha.txt
+      - run: python -m pytest -p ha_preload -v
+        working-directory: tests_ha
+
+  release:
+    name: Publish validated version
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.channel != 'check' &&
+      github.repository == 'trkenankement/fatura-takibi' && github.event.repository.private == false
+    needs: [unit, hassfest, hacs, smoke, smoke-pinned]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+      - name: Verify tested branch and publish selected channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/stable-tags"
+          tag=$(bash tools/release_plan.sh "$CHANNEL" < "$RUNNER_TEMP/stable-tags")
+          manifest=custom_components/fatura/manifest.json
+          version=$(jq -er .version "$manifest")
+          test "$(grep -m1 '^## ' CHANGELOG.md)" = "## $version"
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v title="## $version" '/^## / {if (found) exit; found=($0==title); next} found' CHANGELOG.md > "$notes"
+          grep -q '^-' "$notes"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" |
+            jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          # Release notes come only from the current changelog section. This also
+          # works when an existing release tag is outside the branch history.
+          args=(--notes-file "$notes" --title "Fatura Takibi ${tag}")
+          if [[ "$CHANNEL" == beta ]]; then
+            sed -i "s/\"version\": \"$version\"/\"version\": \"${tag}\"/" "$manifest"
+            jq -e --arg v "${tag}" '.version == $v' "$manifest"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Beta $tag" -- "$manifest"
+            git push origin "HEAD:refs/tags/$tag"
+            gh release create "$tag" --verify-tag --prerelease --latest=false "${args[@]}"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" "${args[@]}"
+          fi
