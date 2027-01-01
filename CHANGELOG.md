@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 2027.03
+
+- Genel görünümde yenilenen fatura kartları, aylık grafik filtreleri, son fatura dağılımı ve tüketim karşılaştırmaları.
+- Açık ve koyu temalar, mobil görünüm ve erişilebilir grafik kontrolleri.
+- Fatura, Enerji panosu, CSV ve veri saklama işlevleri korunur.
+
 ## 2027.02
 
 - Elektrik, doğal gaz ve su faturalarının yerel takibi ve Enerji panosu entegrasyonu.
