@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fatura panel regression</title><style>body{margin:0;background:#141a26} fatura-panel{display:block;--primary-background-color:#141a26;--card-background-color:#1c2433;--primary-text-color:#e6eaf2;--secondary-text-color:#a3aebf;--divider-color:#313c4f}</style>
+<body data-result="running"><script type="module">
+import '../custom_components/fatura/frontend/panel.js';
+const checks=[];
+const check=(condition,name)=>{if(!condition)throw new Error(name);checks.push(name)};
+const settle=()=>new Promise(resolve=>setTimeout(resolve,30));
+const bill=(kind,cost,daily,unit,year=null,start='2026-12-01',end='2026-12-31')=>({id:kind+start,kind,cost,amount:daily*30,daily_amount:daily,daily_cost:Number(cost)/30,days:30,unit,unit_price:daily?Number(cost)/(daily*30):null,year_change:year,first_reading:start,last_reading:end,consumption:kind==='gas'?null:String(daily*30),energy:kind==='gas'?String(daily*30):null});
+const valid={currency:'TRY',bills:[bill('gas','600.25',12,'kWh',-20),bill('electricity','300.25',4,'kWh',0),bill('water','99.50',.3,'m³',null),bill('gas','400.00',6,'kWh',null,'2026-11-01','2026-12-01'),bill('electricity','250.00',5,'kWh',null,'2026-11-01','2026-12-01'),bill('water','50.00',.3,'m³',null,'2026-11-01','2026-12-01')],months:[{month:'2025-12',costs:{gas:10.25,water:20.25,electricity:30.50},partial:false},{month:'2026-01',costs:{gas:40.25,water:0},partial:true}],gaps:[]};
+let data=valid,calls=[];const energy={add:[],remove:[],present:['gas','electricity','water'],legacy:[],others:[],incomplete:[]};
+const hass=(lang='tr',dark=true)=>({locale:{language:lang},themes:{darkMode:dark},callWS:async command=>{calls.push(command);if(command.type==='fatura/list')return structuredClone(data);if(command.type==='fatura/energy'&&!command.apply)return energy;throw new Error('Unexpected write: '+command.type)}});
+const mount=async (lang='tr',dark=true)=>{document.querySelector('fatura-panel')?.remove();let el=document.createElement('fatura-panel');document.body.prepend(el);el.hass=hass(lang,dark);await settle();return el};
+const text=el=>el.textContent.replace(/\s+/g,' ').trim();
+try {
+ let el=await mount(), r=el.shadowRoot;
+ check(r.querySelectorAll('.overview-columns .surface').length===3,'three current bill cards');
+ check(r.querySelectorAll('.utility-icon svg').length===3,'three local utility icons');
+ check(text(r.querySelector('.ring-center')).includes('1.000,00'),'exact latest bill sum, not all history');
+ check(r.querySelectorAll('.breakdown-row').length===3,'distribution of available kinds');
+ check(text(r.querySelector('.breakdown-row')).includes('%60'),'distribution percentage');
+ check(r.querySelectorAll('.delta.up').length===1,'increase only when supported');
+ check(r.querySelectorAll('.delta.down').length===2,'decreases rendered');
+ check(r.querySelectorAll('.delta.equal').length===2,'no change shown neutrally');
+ check(text(r.querySelector('.insight-grid')).includes('yılın aynı dönemine göre tüketim'),'comparison explicitly refers to use');
+ check(text(r.querySelector('.overview-heading')).includes('2025')&&text(r.querySelector('.overview-heading')).includes('2026'),'cross-year chart period');
+ check(r.querySelectorAll('.cols button').length===2,'real months from API');
+ check(text(r.querySelector('.cols button:last-child')).includes('*'),'partial-period marker');
+ check(r.querySelectorAll('.legend button').length===3,'category controls');
+ check(r.querySelectorAll('.axis span').length===6,'six visible axis marks');
+ const firstBar=r.querySelector('.cols button');firstBar.focus();check(!r.querySelector('.tip').hidden,'keyboard tooltip');
+ firstBar.blur();check(r.querySelector('.tip').hidden,'tooltip dismisses on blur');
+ r.querySelector('[data-key="legend-gas"]').click();await settle();
+ check(r.querySelector('[data-key="legend-gas"]').getAttribute('aria-pressed')==='false','gas filter toggles');
+ check(!r.querySelector('.stack .gas'),'filtered category absent from chart');
+ check(r.querySelectorAll('table thead th').length===5,'table retains all categories');
+ r.querySelector('[data-key="legend-water"]').click();await settle();
+ check(r.querySelector('[data-key="legend-electricity"]').disabled,'last visible type cannot be deselected');
+ r.querySelector('[data-key="legend-gas"]').click();await settle();
+ check(r.querySelector('.stack .gas')!==null,'filter restores series');
+ r.querySelector('[data-key="fold-table"]').click();await settle();check(r.querySelector('details').open,'table expands');
+ check(r.querySelectorAll('table tbody tr').length===2,'table all months');
+ check(r.querySelector('[data-key="energy-open"]')!==null,'existing energy link remains');
+ r.querySelector('[data-key="tab-bills"]').click();await settle();check(r.querySelector('[data-key="add"]')!==null,'bills workflow intact');
+ r.querySelector('[data-key="tab-transfer"]').click();await settle();check(r.querySelector('[data-key="download"]')!==null,'transfer workflow intact');
+ check(calls.every(c=>c.type==='fatura/list'||(c.type==='fatura/energy'&&!c.apply)),'overview and navigation issue only read requests');
+ data={currency:'EUR',bills:[bill('gas','0.00',0,'m³',null),bill('gas','0.00',0,'kWh',null,'2026-11-01','2026-12-01')],months:[],gaps:[]};
+ el=await mount('en',false);r=el.shadowRoot;
+ check(r.querySelectorAll('.overview-columns .surface').length===1,'one utility supported');
+ check(text(r.querySelector('.ring-center')).includes('€0.00'),'zero total and currency');
+ check(text(r.querySelector('.breakdown-row')).includes('–'),'zero denominator shown unavailable');
+ check(r.querySelectorAll('.delta').length===0,'incompatible units and missing comparison omitted');
+ check(text(r.querySelector('.insight-grid')).includes('Not enough data'),'missing comparison explained');
+ check(!r.querySelector('.chart'),'missing months do not generate a chart');
+ check(text(r.querySelector('.overview-heading'))==='Latest bills and period comparisons','no extraneous zero without months');
+ check(!el.classList.contains('dark'),'light theme remains usable');
+ data={currency:'TRY',bills:[],months:[],gaps:[]};el=await mount('tr');r=el.shadowRoot;
+ check(r.querySelector('[data-key="add"]')&&r.querySelector('[data-key="go-import"]'),'empty state keeps existing actions');
+ check(!r.querySelector('.distribution-ring'),'empty state has no invented figures');
+ data={...valid,months:Array.from({length:12},(_,i)=>({month:`2026-${String(i+1).padStart(2,'0')}`,costs:{gas:[710,570,480,400,180,120,100,110,180,300,420,620][i],water:90+i*4,electricity:160+3*i},partial:i===11}))};el=await mount('tr');r=el.shadowRoot;
+ check(r.querySelectorAll('.cols button').length===12,'full twelve-month history displays');
+ check(r.querySelectorAll('.stack span').length===36,'all twelve monthly categories display');
+ check(r.querySelector('.stack').getBoundingClientRect().width >= (window.innerWidth<=520?10:24),'columns remain readable');
+ check(text(r.querySelector('.overview-heading')).includes('2026'),'full-year period matches data');
+ check(document.documentElement.scrollWidth<=window.innerWidth+1,'no horizontal page overflow');
+ check(window.innerWidth>820 || getComputedStyle(r.querySelector('.overview-columns')).gridTemplateColumns.split(' ').length===1,'narrow layout stacks the bill cards');
+ document.body.dataset.result='pass';document.body.dataset.checks=String(checks.length);
+} catch(e){document.body.dataset.result='fail';document.body.dataset.error=e.message;console.error(e)}
+</script></body></html>
