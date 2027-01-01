@@ -52,15 +52,15 @@ const STRINGS = {
     perDay: text => `günde ${text}`,
     chart: 'Aylık fatura tutarı', total: 'Toplam', month: 'Ay', table: 'Tablo olarak göster',
     overview: 'Son faturalar ve dönemsel karşılaştırmalar', chartSubtitle: 'Fatura türlerine göre dağılım',
-    distribution: 'Son faturaların dağılımı', distributionSubtitle: 'En son fatura tutarları',
-    distributionHint: 'Dönemler farklı olabilir; bu toplam aylık tüketim toplamı değildir.',
+    distribution: 'Aylık tutarın dağılımı', distributionSubtitle: 'Son tamamlanmış ortak ay',
+    distributionMissing: 'Üç fatura türü için tamamlanmış ortak ay bulunamadı.',
     insights: 'Dönem özeti', insightsSubtitle: 'Günlük ve yıllık tüketim karşılaştırmaları',
     dailyUse: 'Önceki fatura (günlük tüketim)', yearlyUse: 'Geçen yıl aynı dönem',
     unchanged: 'Değişmedi', noComparison: 'Karşılaştırma için yeterli veri yok.',
     dailyCompared: change => `Önceki faturaya göre günlük tüketim: ${change}.`,
     yearCompared: change => `Geçen yılın aynı dönemine göre tüketim: ${change}.`,
     visibleTotal: 'Seçili türlerin toplamı', allKinds: 'Tablo tüm fatura türlerini gösterir.',
-    partial: '* Ayın bütün günleri faturalı değil.',
+    partial: '* Ay tamamlanmadı; yalnızca mevcut günlerin tutarı gösteriliyor.', partialTotal: 'Kısmi toplam',
     energyTitle: 'Enerji panosu',
     energyOffer: kinds => `${kinds} Enerji panosuna eklenebilir.`,
     energyOld: 'Enerji panosunda önceki entegrasyondan kalan kaynaklar var.',
@@ -132,15 +132,15 @@ const STRINGS = {
     perDay: text => `${text} a day`,
     chart: 'Monthly bill cost', total: 'Total', month: 'Month', table: 'Show as a table',
     overview: 'Latest bills and period comparisons', chartSubtitle: 'Breakdown by bill type',
-    distribution: 'Latest bill breakdown', distributionSubtitle: 'Latest bill amounts',
-    distributionHint: 'Bill periods may differ; this is not a calendar-month consumption total.',
+    distribution: 'Monthly cost breakdown', distributionSubtitle: 'Last complete common month',
+    distributionMissing: 'No complete common month for all three bill types.',
     insights: 'Period summary', insightsSubtitle: 'Daily and year-over-year consumption comparisons',
     dailyUse: 'Previous bill (daily use)', yearlyUse: 'Same period last year',
     unchanged: 'Unchanged', noComparison: 'Not enough data for a comparison.',
     dailyCompared: change => `Daily use against the previous bill: ${change}.`,
     yearCompared: change => `Use against the same period last year: ${change}.`,
     visibleTotal: 'Total for selected types', allKinds: 'The table shows all bill types.',
-    partial: '* Not every day of the month is billed.',
+    partial: '* Incomplete month; only billed days are shown.', partialTotal: 'Partial total',
     energyTitle: 'Energy dashboard',
     energyOffer: kinds => `${kinds} can be added to the Energy dashboard.`,
     energyOld: 'The Energy dashboard contains sources from a previous integration.',
@@ -630,14 +630,11 @@ class FaturaPanel extends HTMLElement {
 
   // Overview
 
-  /** Latest bill for each available kind, using the existing consumption comparison. */
+  /** Latest bill for each type, retaining only the same-days year comparison. */
   #summaries() {
     return KINDS.flatMap(kind => {
-      const [last, previous] = this.#data.bills.filter(bill => bill.kind === kind);
-      if (!last) return [];
-      const change = previous?.unit === last.unit && previous.daily_amount
-        ? (last.daily_amount / previous.daily_amount - 1) * 100 : null;
-      return [{ kind, last, change }];
+      const last = this.#data.bills.find(bill => bill.kind === kind);
+      return last ? [{ kind, last }] : [];
     });
   }
 
@@ -673,7 +670,7 @@ class FaturaPanel extends HTMLElement {
       svg.append(path);
       return svg;
     };
-    const cards = summaries.map(({ kind, last, change }) => {
+    const cards = summaries.map(({ kind, last }) => {
       const line = (label, value) => h('div.row', null, h('span.muted', null, label), h('b', null, value));
       const compared = (label, percent) => Number.isFinite(percent)
         && h('div.comparison', null, h('span.muted', null, label), this.#changeBadge(percent));
@@ -687,7 +684,7 @@ class FaturaPanel extends HTMLElement {
           h('div.metric', null, h('span.muted', null, t.daily), h('strong', null, `${this.#number(last.daily_amount)} ${last.unit}`),
             h('span.muted', null, t.perDay(this.#money(last.daily_cost))))),
         last.unit_price !== null && line(t.unitPrice, `${this.#money(last.unit_price)} / ${last.unit}`),
-        compared(t.dailyUse, change), compared(t.yearlyUse, last.year_change));
+        compared(t.yearlyUse, last.year_change));
     });
     if (cards.length) {
       const months = this.#data.months;
@@ -696,8 +693,7 @@ class FaturaPanel extends HTMLElement {
       const columnClass = cards.length === 1 ? '.single' : cards.length === 2 ? '.double' : '';
       return [h('div.overview-heading', null, h('p.muted', null, t.overview), range && h('span.period-label.muted', null, range)),
         this.#energyLink(), h(`div.overview-columns${columnClass}`, null, cards),
-        h(`div.overview-analytics${chart ? '' : '.distribution-only'}`, null, chart, this.#distributionCard(summaries)),
-        this.#insightsCard(summaries)];
+        h(`div.overview-analytics${chart ? '' : '.distribution-only'}`, null, chart, this.#distributionCard(months))];
     }
     return [h('section.surface', null, h('h2', null, t.none),
       h('p.muted', null, t.noneHelp),
@@ -706,13 +702,12 @@ class FaturaPanel extends HTMLElement {
     this.#energyLink()];
   }
 
-  #distributionCard(summaries) {
+  #distributionCard(months) {
     const t = this.#t;
-    // Costs stored as decimal strings: sum integer minor units, not rounded shares.
-    const parts = STACK.flatMap(kind => {
-      const item = summaries.find(summary => summary.kind === kind);
-      return item ? [{ kind, cents: Math.round(Number(item.last.cost) * 100) }] : [];
-    });
+    const month = [...months].reverse().find(item => !item.partial && KINDS.every(kind => Number.isFinite(item.costs[kind])));
+    if (!month) return h('section.surface', null, h('h2', null, t.distribution), h('p.muted', null, t.distributionMissing));
+    // Use the same rounded minor units as the monthly chart and table.
+    const parts = STACK.map(kind => ({ kind, cents: this.#minorUnits(month.costs[kind]) }));
     const total = parts.reduce((sum, item) => sum + item.cents, 0);
     let start = 0;
     const stops = parts.filter(item => item.cents > 0).map(item => {
@@ -724,26 +719,13 @@ class FaturaPanel extends HTMLElement {
     const background = total > 0 && stops.length ? `conic-gradient(${stops.join(', ')}, var(--track) ${Math.min(100, start)}% 100%)` : 'var(--track)';
     const percentage = cents => total > 0 ? new Intl.NumberFormat(this.#locale, { style: 'percent', maximumFractionDigits: 1 }).format(cents / total) : '–';
     return h('section.surface', null,
-      h('div', null, h('h2', null, t.distribution), h('p.muted', null, t.distributionSubtitle)),
+      h('div', null, h('h2', null, t.distribution), h('p.muted', null,
+        `${this.#date(`${month.month}-01`, { month: 'long', year: 'numeric' })} · ${t.distributionSubtitle}`)),
       h('div.distribution-ring', { style: `background: ${background}` }, h('div.ring-center', null,
         h('span.muted', null, t.total), h('b', null, this.#money(total / 100)))),
       ...parts.map(item => h('div.breakdown-row', null,
         h('span.breakdown-label', null, h(`span.dot.${item.kind}`, { 'aria-hidden': 'true' }), t.kinds[item.kind]),
-        h('b', null, this.#money(item.cents / 100)), h('span.muted', null, percentage(item.cents)))),
-      h('p.muted', null, t.distributionHint));
-  }
-
-  #insightsCard(summaries) {
-    const t = this.#t;
-    const insights = summaries.map(({ kind, last, change }) => {
-      const daily = this.#changeText(change), yearly = this.#changeText(last.year_change);
-      const text = [daily && t.dailyCompared(daily), yearly && t.yearCompared(yearly)].filter(Boolean).join(' ');
-      return h('article.insight', null,
-        h('h3', null, h(`span.dot.${kind}`, { 'aria-hidden': 'true' }), t.kinds[kind]),
-        h('p', null, text || t.noComparison));
-    });
-    return h('section.surface', null, h('div', null, h('h2', null, t.insights), h('p.muted', null, t.insightsSubtitle)),
-      h('div.insight-grid', null, insights));
+        h('b', null, this.#money(item.cents / 100)), h('span.muted', null, percentage(item.cents)))));
   }
 
   #energyLink() {
@@ -800,27 +782,34 @@ class FaturaPanel extends HTMLElement {
         plan.add.length ? t.energyAdd : t.energyClean)));
   }
 
+  #minorUnits(value) {
+    return Math.round(Number(new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)) * 100);
+  }
+
   /** Stacked bars of the cost per calendar month, with a tooltip and the same figures as a table. */
   #chartCard() {
     const t = this.#t;
-    const months = this.#data.months;
+    const months = this.#data.months.map(month => ({ ...month, costs: Object.fromEntries(
+      Object.entries(month.costs).map(([kind, value]) => [kind, this.#minorUnits(value) / 100])) }));
     if (!months.length) return null;
     const available = STACK.filter(kind => months.some(month => month.costs[kind] !== undefined));
     if (available.every(kind => this.#chartHidden.has(kind))) this.#chartHidden.clear();
     const kinds = available.filter(kind => !this.#chartHidden.has(kind));
-    const total = month => kinds.reduce((sum, kind) => sum + (month.costs[kind] ?? 0), 0);
-    const totalAll = month => available.reduce((sum, kind) => sum + (month.costs[kind] ?? 0), 0);
+    const totalFor = (month, types) => types.reduce((sum, kind) => sum + this.#minorUnits(month.costs[kind] ?? 0), 0) / 100;
+    const total = month => totalFor(month, kinds);
+    const totalAll = month => totalFor(month, available);
+    const incomplete = month => month.partial || available.some(kind => month.costs[kind] === undefined);
     const totalLabel = kinds.length === available.length ? t.total : t.visibleTotal;
     const spansYears = months[0].month.slice(0, 4) !== months.at(-1).month.slice(0, 4);
     const top = ceiling(Math.max(...months.map(total)));
-    const name = month => this.#date(`${month.month}-01`, { month: 'long', year: 'numeric' }) + (month.partial ? ' *' : '');
+    const name = month => this.#date(`${month.month}-01`, { month: 'long', year: 'numeric' }) + (incomplete(month) ? ' *' : '');
 
     const tip = h('div.tip', { hidden: true });
     const show = (month, column) => {
       tip.replaceChildren(h('b', null, name(month)),
         ...[...kinds].reverse().filter(kind => month.costs[kind] !== undefined).map(kind => h('div', null,
           h(`span.dot.${kind}`, null), h('span', null, t.kinds[kind]), h('span', null, this.#money(month.costs[kind])))),
-        h('div', null, h('span', null, totalLabel), h('b', null, this.#money(total(month)))));
+        h('div', null, h('span', null, incomplete(month) ? t.partialTotal : totalLabel), h('b', null, this.#money(total(month)))));
       tip.hidden = false;
       // Beside the column, so that it does not cover the bar it describes.
       const room = tip.parentElement.offsetWidth - tip.offsetWidth;
@@ -833,13 +822,13 @@ class FaturaPanel extends HTMLElement {
     const columns = months.map(month => {
       const column = h('button', {
         type: 'button', key: `month-${month.month}`,
-        'aria-label': `${name(month)}: ${totalLabel} ${this.#money(total(month))}`,
+        'aria-label': `${name(month)}: ${incomplete(month) ? t.partialTotal : totalLabel} ${this.#money(total(month))}`,
         onpointerenter: () => show(month, column), onfocus: () => show(month, column),
         onblur: hide, onclick: () => show(month, column),
       },
       h('span.stack', null, kinds.filter(kind => month.costs[kind] > 0).map(kind =>
         h(`span.${kind}`, { style: `height: ${(month.costs[kind] / top) * 204}px` }))),
-      h('small', null, this.#date(`${month.month}-01`, spansYears ? { month: 'short', year: '2-digit' } : { month: 'short' }) + (month.partial ? '*' : '')));
+      h('small', null, this.#date(`${month.month}-01`, spansYears ? { month: 'short', year: '2-digit' } : { month: 'short' }) + (incomplete(month) ? '*' : '')));
       return column;
     });
 
@@ -848,9 +837,9 @@ class FaturaPanel extends HTMLElement {
         available.map(kind => h('th', { scope: 'col' }, t.kinds[kind])), h('th', { scope: 'col' }, t.total))),
       h('tbody', null, [...months].reverse().map(month => h('tr', null,
         h('th', { scope: 'row' },
-          this.#date(`${month.month}-01`, { month: 'short', year: 'numeric' }) + (month.partial ? ' *' : '')),
-        available.map(kind => h('td', null, month.costs[kind] === undefined ? '–' : this.#money(month.costs[kind], 0))),
-        h('td', null, this.#money(totalAll(month), 0))))));
+          this.#date(`${month.month}-01`, { month: 'short', year: 'numeric' }) + (incomplete(month) ? ' *' : '')),
+        available.map(kind => h('td', null, month.costs[kind] === undefined ? '–' : this.#money(month.costs[kind]))),
+        h('td', null, incomplete(month) ? `${this.#money(totalAll(month))} · ${t.partialTotal}` : this.#money(totalAll(month)))))));
 
     return h('section.surface', null,
       h('div', null, h('h2', null, t.chart), h('p.muted', null, t.chartSubtitle)),
@@ -866,7 +855,7 @@ class FaturaPanel extends HTMLElement {
           h('div.grid', { 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i', null))),
           h('div.cols', { onpointerleave: hide }, columns),
           tip)),
-      months.some(month => month.partial) && h('p.muted', null, t.partial),
+      months.some(incomplete) && h('p.muted', null, t.partial),
       this.#fold('table', '', h('span.label', null, t.table), h('div.scroll', null, kinds.length !== available.length && h('p.muted', null, t.allKinds), table)));
   }
 
