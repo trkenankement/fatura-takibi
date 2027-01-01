@@ -318,6 +318,7 @@ thead th { color: var(--muted); }
 .overview .overview-columns.single { grid-template-columns: minmax(0,1fr); }
 .overview .overview-columns.double { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .overview .utility-heading { display: flex; align-items: center; gap: 9px; }
+.overview .card-period { margin-inline-start: auto; font-size: .75rem; font-weight: 400; color: var(--muted); text-align: end; }
 .overview .utility-icon { color: var(--fill); background: color-mix(in srgb,var(--fill) 15%,transparent); border-radius: 6px;
   display: grid; place-items: center; width: 30px; height: 30px; flex: none; }
 .overview .utility-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -699,7 +700,7 @@ class FaturaPanel extends HTMLElement {
     };
 
     const cards=KINDS.map(kind=>{
-      const entry=month.kinds[kind],heading=h('h2.utility-heading',null,h(`span.utility-icon.${kind}`,{'aria-hidden':'true'},icon(kind)),t.kinds[kind]);
+      const entry=month.kinds[kind],heading=h('h2.utility-heading',null,h(`span.utility-icon.${kind}`,{'aria-hidden':'true'},icon(kind)),t.kinds[kind],h('span.card-period',null,monthLabel));
       if(!entry)return h('section.surface',null,heading,h('div.waiting',null,'–'),h('p.muted',null,tr?'Fatura bekleniyor':'Waiting for bill'));
       const cost=this.#minorUnits(entry.cost)/100,full=entry.costDays===month.days,unit=kind==='electricity'?'kWh':'m³',basis=kind==='gas'&&entry.energyDays===entry.costDays?entry.energy:entry.consumption,priceUnit=kind==='gas'&&entry.energyDays===entry.costDays?'kWh':unit;
       const field=kind==='gas' && entry.energyDays===entry.costDays && entry.consumptionDays!==entry.costDays ? 'energy' : 'consumption'; const amount=entry[field+"Days"]===entry.costDays?entry[field]:null,daily=amount!==null?amount/entry.costDays:null,before=previous.kinds[kind],old=yearAgo.kinds[kind]; const displayUnit=field==="energy"?"kWh":unit;
@@ -714,7 +715,7 @@ class FaturaPanel extends HTMLElement {
         h('div.row',null,h('span.muted',null,t.unitPrice),h('b',null,basis>0&&(priceUnit===unit?entry.consumptionDays:entry.energyDays)===entry.costDays?`${this.#money(cost/basis)} / ${priceUnit}`:'–')),
         compared(tr?'Önceki ay (günlük tüketim)':'Previous month (daily use)',pc),compared(tr?'Geçen yıl aynı ay':'Same month last year',yc));
     });
-    return [h('div.overview-heading',null,h('h2',null,monthLabel)),h('div.overview-columns',null,cards),
+    return [h('div.overview-heading',null,h('h2',null,tr?'Son faturalar':'Latest bills')),h('div.overview-columns',null,cards),
       h('div.overview-analytics',null,this.#chartCard(months),this.#distributionCard(months)),this.#comparisonCard(history)];
   }
 

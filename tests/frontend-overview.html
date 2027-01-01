@@ -23,7 +23,7 @@ try {
  check(text(r.querySelector('.overview-columns .surface')).includes('%60'),'December gas share');
  check(r.querySelectorAll('.delta.up').length===2,'gas daily and annual consumption increases');
  check(r.querySelectorAll('.delta.down').length===2,'electricity and water daily consumption decreases');
- check(text(r.querySelector('.overview-heading')).includes('2026'),'last completed calendar month');
+ check([...r.querySelectorAll('.card-period')].length===3&&[...r.querySelectorAll('.card-period')].every(x=>text(x).includes('2026')),'same last completed calendar month shown on each card');
  check(r.querySelectorAll('.overview-analytics .cols button').length===12,'twelve calendar months');
  check(r.querySelector('.overview-analytics .cols button:last-child').getAttribute('aria-label').includes('1.000,00'),'December total equals three cards');
  check(r.querySelectorAll('.overview-analytics .legend button').length===3,'category controls');
