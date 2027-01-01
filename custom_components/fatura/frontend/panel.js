@@ -363,6 +363,17 @@ thead th { color: var(--muted); }
 }
 
 .title-tools{display:flex;align-items:center;gap:8px;min-width:0;flex:1}.title-tools h1{flex:none;white-space:nowrap}.title-tools button{min-height:32px;font-size:.8125rem;padding:4px 8px}.overview .breakdown-row{grid-template-columns:minmax(0,1fr) 7rem 3.4rem}.overview .breakdown-row b{text-align:right;white-space:nowrap}.overview .comparison-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between}.overview .year-controls{display:flex;flex-wrap:wrap;gap:6px}.overview .year-controls button[aria-pressed=true]{background:var(--tile);border-color:var(--link);color:var(--link)}.overview .comparison-controls + .chart{margin-top:16px}.overview .comparison-controls{row-gap:10px}.overview .cols button[data-key^="compare-month-"]{grid-template-columns:minmax(0,1fr)}.overview .year-group{width:90%;height:208px;min-width:0;display:flex;align-items:end;justify-content:center;gap:2px}.overview .year-bar{display:block;width:28%;max-width:22px;border-radius:4px 4px 0 0;background:var(--year);flex:none}.overview .year-bar.missing{height:0;background:transparent}.overview .year-legend{justify-content:center;margin-top:12px}.overview .year-legend .dot{background:var(--year)}.overview .share{margin-top:3px}.overview .waiting{font-size:1.4rem;color:var(--muted)}@media(max-width:520px){.overview .breakdown-row{grid-template-columns:minmax(0,1fr) 6.3rem 3rem}.overview .year-group{gap:1px}.overview .year-bar{width:28%;max-width:10px}.title-tools{gap:3px}.title-tools button{padding-inline:3px}}
+.overview .comparison-value { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
+.overview .comparison-value small { font-size: .6875rem; }
+.overview .breakdown-copy, .overview .tip-copy { display: flex; flex-direction: column; min-width: 0; }
+.overview .breakdown-copy small, .overview .tip-copy small { font-size: .6875rem; }
+.overview .tip-kind { align-items: flex-start; }
+.overview .tip { max-width: 100%; box-sizing: border-box; }
+.overview .stack .baseline-marker { flex: none; height: 2px; background: var(--muted); width: 100%; }
+.overview .no-data .stack .baseline-marker { width: 7px; height: 7px; align-self: center; border: 1px solid var(--muted); border-radius: 50%; background: transparent; }
+.overview .year-bar.partial, .overview .year-bar.future, .overview .year-bar.missing { background: transparent; }
+.overview .year-bar.zero-data { border-radius: 0; }
+
 `;
 
 /** A small element builder: h('button.primary', {onclick}, 'text', child). */
@@ -405,10 +416,131 @@ function ceiling(value) {
   return [1, 2, 2.5, 4, 5, 10].find(step => step * power >= value) * power;
 }
 
+const DAY_MS = 86400000;
+const MIN_COVERED_DAYS = 7;
+const FIELDS = ['cost', 'consumption', 'energy'];
+
+// The storage contract is a nonnegative decimal string with up to six places.
+// Split cumulative amounts exactly as Python bills.daily_shares (half-even at
+// six decimal places), then subtract. In particular, a zero is still a day
+// with data and the sum of all of a bill's daily shares equals the original.
+function microUnits(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const m = String(value).match(/^(\d{1,9})(?:\.(\d{1,6}))?$/);
+  return m ? BigInt(m[1]) * 1000000n + BigInt((m[2] ?? '').padEnd(6, '0')) : null;
+}
+
+function roundEven(numerator, divisor) {
+  const q = numerator / divisor, r = numerator % divisor;
+  return q + (2n * r > divisor || (2n * r === divisor && q % 2n === 1n) ? 1n : 0n);
+}
+
+function cumulativeMicros(total, dayIndex, days) {
+  return roundEven(total * BigInt(dayIndex), BigInt(days));
+}
+
+function localIsoDate(date, zone) {
+  // Use Home Assistant's calendar, not whichever time zone a browser uses.
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric', month: '2-digit', day: '2-digit', ...(zone ? { timeZone: zone } : {}),
+  });
+  const parts = Object.fromEntries(formatter.formatToParts(date).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function monthKey(time) { return new Date(time).toISOString().slice(0, 7); }
+function monthStart(key) { return Date.parse(key + '-01T00:00:00Z'); }
+function nextMonth(time) {
+  const d = new Date(time);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+}
+function previousMonth(time) {
+  const d = new Date(time);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1);
+}
+
+function emptyDayMap() { return Object.fromEntries(FIELDS.map(field => [field, new Map()])); }
+function amountFromMicros(value) { return Number(value) / 1000000; }
+function sumMicros(days, keys = days.keys()) {
+  return [...keys].reduce((total, day) => total + (days.get(day) ?? 0n), 0n);
+}
+// Currency display follows the panel's existing decimal half-up convention.
+function centsFromMicros(value) { return Number((value + 5000n) / 10000n); }
+
+/** Calendar months with day-of-month maps for comparisons and unique coverage. */
+export function buildMonthlyHistory(bills, today) {
+  const todayTime = Date.parse(today + 'T00:00:00Z');
+  const currentMonth = monthStart(today.slice(0, 7));
+  const anchor = previousMonth(currentMonth);
+  const startYear = new Date(anchor).getUTCFullYear() - 2;
+  const first = Math.min(Date.UTC(startYear, 0, 1), ...bills.map(bill => monthStart(bill.first_reading.slice(0, 7))));
+  const months = new Map();
+  for (let time = first; time <= currentMonth; time = nextMonth(time)) {
+    months.set(monthKey(time), { month: monthKey(time), days: (nextMonth(time) - time) / DAY_MS, kinds: {} });
+  }
+  for (const bill of bills) {
+    if (!KINDS.includes(bill.kind)) continue;
+    const firstDay = Date.parse(bill.first_reading + 'T00:00:00Z');
+    const lastDay = Date.parse(bill.last_reading + 'T00:00:00Z');
+    const count = (lastDay - firstDay) / DAY_MS;
+    if (!Number.isInteger(count) || count < 1 || count > 366) continue;
+    const values = Object.fromEntries(FIELDS.map(field => [field, microUnits(bill[field])]));
+    if (values.cost === null) continue;
+    for (let day = firstDay; day < Math.min(lastDay, todayTime); day += DAY_MS) {
+      const month = months.get(monthKey(day));
+      if (!month) continue;
+      const entry = month.kinds[bill.kind] ??= { daily: emptyDayMap() };
+      const index = (day - firstDay) / DAY_MS;
+      const dayOfMonth = new Date(day).getUTCDate();
+      for (const field of FIELDS) {
+        const total = values[field];
+        if (total === null) continue;
+        const share = cumulativeMicros(total, index + 1, count) - cumulativeMicros(total, index, count);
+        entry.daily[field].set(dayOfMonth, share);
+      }
+    }
+  }
+  for (const month of months.values()) {
+    for (const entry of Object.values(month.kinds)) {
+      for (const field of FIELDS) {
+        const total = sumMicros(entry.daily[field]);
+        entry[field] = amountFromMicros(total);
+        entry[field + 'Days'] = entry.daily[field].size;
+        if (field === 'cost') entry.costCents = centsFromMicros(total);
+      }
+    }
+  }
+  return [...months.values()];
+}
+
+function matchedChange(current, prior, field) {
+  if (!current || !prior) return { value: null, days: 0 };
+  const a = current.daily[field], b = prior.daily[field];
+  const days = [...a.keys()].filter(day => b.has(day));
+  if (days.length < MIN_COVERED_DAYS) return { value: null, days: days.length };
+  // Same day-of-month numbers in both periods, hence equal denominators.
+  // Month-length differences and leap day cannot inflate either comparison.
+  const now = sumMicros(a, days), before = sumMicros(b, days);
+  const value = before === 0n ? (now === 0n ? 0 : null) : (Number(now) / Number(before) - 1) * 100;
+  return { value, days: days.length };
+}
+
+function comparableShare(month, entry) {
+  const days = [...entry.daily.cost.keys()];
+  if (days.length < MIN_COVERED_DAYS) return null;
+  const comparable = KINDS.map(kind => month.kinds[kind]?.daily.cost);
+  // A percentage of three categories means all three must have precisely
+  // the same covered days. In particular missing data is never set to zero.
+  if (comparable.some(map => !map || map.size !== days.length || days.some(day => !map.has(day)))) return null;
+  const total = KINDS.reduce((sum, kind) => sum + month.kinds[kind].costCents, 0);
+  return total === 0 ? null : entry.costCents / total;
+}
+
 class FaturaPanel extends HTMLElement {
   #hass = null;
   #lang = 'tr';
   #data = null;
+  #historyCache = null;
   #energy = null; // what adding to the Energy dashboard would do
   #askEnergy = false;
   #tab = 'summary';
@@ -638,23 +770,12 @@ class FaturaPanel extends HTMLElement {
   // Overview
 
   #monthlyHistory() {
-    const day=86400000,today=new Date(),anchor=new Date(Date.UTC(today.getFullYear(),today.getMonth()-1,1)),months=[];
-    for(let i=35;i>=0;i--){
-      const start=Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-i,1),end=Date.UTC(anchor.getUTCFullYear(),anchor.getUTCMonth()-i+1,1);
-      const kinds={};for(const kind of KINDS){
-        const e={cost:0,consumption:0,energy:0,costDays:0,consumptionDays:0,energyDays:0};
-        for(const bill of this.#data.bills.filter(b=>b.kind===kind)){
-          const first=Date.parse(bill.first_reading+'T00:00:00Z'),last=Date.parse(bill.last_reading+'T00:00:00Z');
-          const a=Math.max(first,start),b=Math.min(last,end);if(!(last>first&&b>a))continue;
-          for(const field of ['cost','consumption','energy']){
-            if(bill[field]===null||bill[field]===undefined||bill[field]==='')continue;
-            const v=Number(bill[field]);if(!Number.isFinite(v))continue;
-            e[field]+=(Math.round(v*(b-first)/(last-first)*1e6)-Math.round(v*(a-first)/(last-first)*1e6))/1e6;
-            e[field+'Days']+=(b-a)/day;
-          }
-        }if(e.costDays)kinds[kind]=e;
-      }months.push({month:new Date(start).toISOString().slice(0,7),days:(end-start)/day,kinds});
-    }return months;
+    const today = localIsoDate(new Date(), this.#hass?.config?.time_zone);
+    const bills = this.#data.bills;
+    if (this.#historyCache?.bills !== bills || this.#historyCache.today !== today) {
+      this.#historyCache = { bills, today, months: buildMonthlyHistory(bills, today) };
+    }
+    return this.#historyCache.months;
   }
 
   #openEnergy(){window.history.pushState(null,'','/energy');window.dispatchEvent(new CustomEvent('location-changed',{detail:{replace:false}}));}
@@ -674,14 +795,17 @@ class FaturaPanel extends HTMLElement {
   }
 
   #summaryTab() {
-    const t=this.#t,history=this.#monthlyHistory(),current=history.at(-1),tr=this.#lang==='tr';
-    if(!this.#data.bills.length) {
-    return [h('section.surface', null, h('h2', null, t.none),
-      h('p.muted', null, t.noneHelp),
-      h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add),
-        h('button', { key: 'go-import', onclick: () => this.#go('transfer') }, t.import)))];
+    const t = this.#t, history = this.#monthlyHistory(), tr = this.#lang === 'tr';
+    const current = history.at(-1), previousCalendar = history.at(-2);
+    if (!this.#data.bills.length) {
+      return [h('section.surface', null, h('h2', null, t.none),
+        h('p.muted', null, t.noneHelp),
+        h('div.actions', null, h('button.primary', { key: 'add', onclick: () => this.#edit(null) }, t.add),
+          h('button', { key: 'go-import', onclick: () => this.#go('transfer') }, t.import)))];
     }
-    const months=history.slice(-12).map(m=>({month:m.month,partial:KINDS.some(k=>m.kinds[k]?.costDays!==m.days),costs:Object.fromEntries(Object.entries(m.kinds).map(([k,v])=>[k,v.cost]))}));
+    // History graphs always end in the previous calendar month; cards can
+    // show this month once seven actual billed days are available.
+    const months = history.slice(-13, -1);
     const icons = {
       gas: 'M12 3c1 5 6 7 6 12a6 6 0 1 1-12 0c0-2 1-4 3-6-1 4 1 5 2 5 2-1 3-4 1-11Z',
       electricity: 'm13 2-9 12h7l-1 8 10-12h-7l1-8Z',
@@ -698,42 +822,87 @@ class FaturaPanel extends HTMLElement {
       return svg;
     };
 
-    const cards=KINDS.map(kind=>{
-      const month = [...history].reverse().find(m => m.kinds[kind]);
+    const cards = KINDS.map(kind => {
+      const available = [...history].reverse().filter(m => m.kinds[kind]);
+      const month = available.find(m => m.kinds[kind].costDays >= MIN_COVERED_DAYS) ?? available[0];
       const entry = month?.kinds[kind];
+      const sufficient = (entry?.costDays ?? 0) >= MIN_COVERED_DAYS;
+      const fresh = sufficient && [current.month, previousCalendar.month].includes(month?.month);
+      const periodClass = entry ? (fresh ? '.current' : '.older') : '';
+      const status = !entry ? (tr ? 'Veri yok' : 'No data') : !sufficient
+        ? (tr ? 'Yetersiz veri' : 'Insufficient data') : fresh
+          ? (tr ? 'Güncel dönem' : 'Current period') : (tr ? 'Eski dönem' : 'Older period');
       const monthLabel = month ? this.#date(month.month + '-01', { month: 'long', year: 'numeric' }) : '–';
-      const fresh = month?.month === current.month;
-      const complete = entry && entry.costDays === month.days;
-      const periodClass = fresh && complete ? '.current' : '.older';
       const heading = h('h2.utility-heading', null,
-        h(`span.utility-icon.${kind}`, {'aria-hidden':'true'}, icon(kind)), t.kinds[kind],
-        h('span.card-period' + periodClass, { title: fresh && complete ? (tr?'Güncel ay':'Current month') : (tr?'Son mevcut dönem':'Latest available period') }, monthLabel));
+        h(`span.utility-icon.${kind}`, { 'aria-hidden': 'true' }, icon(kind)), t.kinds[kind],
+        h('span.card-period' + periodClass, { title: status, 'aria-label': `${monthLabel}: ${status}` }, monthLabel));
       if (!entry) return h('section.surface', null, heading, h('div.waiting', null, '–'),
         h('p.muted', null, tr ? 'Fatura kaydı yok' : 'No bills available'));
+
       const index = history.indexOf(month), previous = history[index - 1], yearAgo = history[index - 12];
-      const knownTotal = KINDS.reduce((sum, k) => sum + this.#minorUnits(month.kinds[k]?.cost ?? 0), 0);
-      const percent = cents => knownTotal > 0 ? new Intl.NumberFormat(this.#locale, { style:'percent', maximumFractionDigits:1 }).format(cents / knownTotal) : '–';
-      const cost=this.#minorUnits(entry.cost)/100,full=entry.costDays===month.days,unit=kind==='electricity'?'kWh':'m³',basis=kind==='gas'&&entry.energyDays===entry.costDays?entry.energy:entry.consumption,priceUnit=kind==='gas'&&entry.energyDays===entry.costDays?'kWh':unit;
-      const field=kind==='gas' && entry.energyDays===entry.costDays && entry.consumptionDays!==entry.costDays ? 'energy' : 'consumption'; const amount=entry[field+"Days"]===entry.costDays?entry[field]:null,daily=amount!==null?amount/entry.costDays:null,before=previous?.kinds[kind],old=yearAgo?.kinds[kind]; const displayUnit=field==="energy"?"kWh":unit;
-      const change=(a,b)=>b>0?(a/b-1)*100:null;
-      const pc=full&&entry[field+"Days"]===month.days&&before&&previous&&before[field+"Days"]===previous.days?change(daily,before[field]/previous.days):null;
-      const yc=full&&entry[field+"Days"]===month.days&&old&&yearAgo&&old[field+"Days"]===yearAgo.days?change(amount,old[field]):null;
-      const compared=(title,value)=>h('div.comparison',null,h('span.muted',null,title),this.#changeBadge(value)??h('span.muted',null,'–'));
-      return h('section.surface',null,heading,h('div',null,h('div.big',null,this.#money(cost)),
-        h('p.muted.share',null,`${tr?this.#date(month.month+'-01',{month:'long'})+' toplamındaki pay':'Share of '+this.#date(month.month+'-01',{month:'long'})+' total'}: ${percent(this.#minorUnits(cost))}`),!full&&h('p.muted',null,tr?`Kısmi dönem · ${entry.costDays}/${month.days} gün`:`Partial month · ${entry.costDays}/${month.days} days`)),
-        h('div.metric-grid',null,h('div.metric',null,h('span.muted',null,t.use),h('strong',null,amount===null?'–':`${this.#number(amount)} ${displayUnit}`),kind==='gas'&&field!=='energy'&&entry.energyDays===entry.costDays?h('span.muted',null,`${this.#number(entry.energy)} kWh`):null),
-          h('div.metric',null,h('span.muted',null,t.daily),h('strong',null,daily===null?'–':`${this.#number(daily)} ${displayUnit}`),h('span.muted',null,t.perDay(this.#money(cost/entry.costDays))))),
-        h('div.row',null,h('span.muted',null,t.unitPrice),h('b',null,basis>0&&(priceUnit===unit?entry.consumptionDays:entry.energyDays)===entry.costDays?`${this.#money(cost/basis)} / ${priceUnit}`:'–')),
-        compared(tr?'Önceki ay (günlük tüketim)':'Previous month (daily use)',pc),compared(tr?'Geçen yıl aynı ay':'Same month last year',yc));
+      const share = comparableShare(month, entry);
+      const percent = share === null ? '–' : new Intl.NumberFormat(this.#locale,
+        { style: 'percent', maximumFractionDigits: 1 }).format(share);
+      const cost = entry.costCents / 100, full = entry.costDays === month.days;
+      const unit = kind === 'electricity' ? 'kWh' : 'm³';
+      const field = kind === 'gas' && entry.energyDays === entry.costDays && entry.consumptionDays !== entry.costDays
+        ? 'energy' : 'consumption';
+      const displayUnit = field === 'energy' ? 'kWh' : unit;
+      const amount = entry[field + 'Days'] === entry.costDays ? entry[field] : null;
+      const daily = amount !== null ? amount / entry.costDays : null;
+      const priceField = kind === 'gas' && entry.energyDays === entry.costDays ? 'energy' : 'consumption';
+      const priceUnit = priceField === 'energy' ? 'kWh' : unit;
+      const basis = entry[priceField];
+      const pc = matchedChange(entry, previous?.kinds[kind], field);
+      const yc = matchedChange(entry, yearAgo?.kinds[kind], field);
+      const compared = (title, result) => h('div.comparison', null,
+        h('span.muted', null, title),
+        h('span.comparison-value', { title: tr
+          ? `${result.days} ortak gün · ${displayUnit}/gün`
+          : `${result.days} matching days · ${displayUnit}/day` },
+          this.#changeBadge(result.value) ?? h('span.muted', null, '–'),
+          result.value !== null && h('small.muted', null, tr ? `${result.days} gün` : `${result.days} days`)));
+      const monthName = this.#date(month.month + '-01', { month: 'long' });
+      const shareLabel = tr ? `${monthName} toplamındaki pay` : `Share of ${monthName} total`;
+      const shareHint = tr ? 'Üç tür aynı günleri kapsamıyor veya yeterli veri yok.' : 'The three types have different coverage or insufficient data.';
+      return h('section.surface', null, heading,
+        h('div', null, h('div.big', null, this.#money(cost)),
+          h('p.muted.share', { title: share === null ? shareHint : (tr ? 'Üç türün aynı günlerdeki toplamı' : 'Same covered days for all three types') },
+            `${shareLabel}: ${percent}`, share === null && h('small', null, tr ? ' · karşılaştırılabilir veri yok' : ' · no comparable data')),
+          h('p.muted', null, tr
+            ? `${status} · ${full ? 'Tam dönem' : 'Kısmi dönem'} · ${entry.costDays}/${month.days} gün`
+            : `${status} · ${full ? 'Complete month' : 'Partial month'} · ${entry.costDays}/${month.days} days`)),
+        h('div.metric-grid', null,
+          h('div.metric', null, h('span.muted', null, t.use),
+            h('strong', null, amount === null ? '–' : `${this.#number(amount)} ${displayUnit}`),
+            kind === 'gas' && field !== 'energy' && entry.energyDays === entry.costDays
+              ? h('span.muted', null, `${this.#number(entry.energy)} kWh`) : null),
+          h('div.metric', null, h('span.muted', null, t.daily),
+            h('strong', null, daily === null ? '–' : `${this.#number(daily)} ${displayUnit}`),
+            h('span.muted', null, t.perDay(this.#money(entry.cost / entry.costDays))))),
+        h('div.row', null, h('span.muted', null, t.unitPrice),
+          h('b', null, basis > 0 && entry[priceField + 'Days'] === entry.costDays ? `${this.#money(entry.cost / basis)} / ${priceUnit}` : '–')),
+        compared(tr ? 'Önceki ay (günlük tüketim)' : 'Previous month (daily use)', pc),
+        compared(tr ? 'Geçen yıl aynı ay (günlük tüketim)' : 'Same month last year (daily use)', yc));
     });
-    return [h('div.overview-heading',null,h('h2',null,tr?'Son faturalar':'Latest bills'),h('span.muted',null,tr?'Takvim ayı toplamları':'Calendar-month totals')),h('div.overview-columns',null,cards),
-      h('div.overview-analytics',null,this.#chartCard(months),this.#distributionCard(months)),this.#comparisonCard(history)];
+    return [h('div.overview-heading', null, h('h2', null, tr ? 'Son faturalar' : 'Latest bills'),
+      h('span.muted', null, tr ? 'Takvim ayı toplamları' : 'Calendar-month totals')),
+      h('div.overview-columns', null, cards),
+      h('div.overview-analytics', null, this.#chartCard(months), this.#distributionCard(months)),
+      this.#comparisonCard(history.slice(0, -1))];
   }
 
   #distributionCard(months) {
-    const t = this.#t;
-    const parts=STACK.map(kind=>({kind,cents:months.reduce((sum,month)=>sum+this.#minorUnits(month.costs[kind]??0),0)}));
+    const t = this.#t, tr = this.#lang === 'tr';
+    const expected = months.reduce((sum, month) => sum + month.days, 0);
+    const parts = STACK.map(kind => ({
+      kind,
+      days: months.reduce((sum, month) => sum + (month.kinds[kind]?.costDays ?? 0), 0),
+      cents: months.reduce((sum, month) => sum + (month.kinds[kind]?.costCents ?? 0), 0),
+    }));
     const total = parts.reduce((sum, item) => sum + item.cents, 0);
+    const hasData = parts.some(item => item.days > 0);
+    const partial = parts.some(item => item.days < expected);
     let start = 0;
     const stops = parts.filter(item => item.cents > 0).map(item => {
       const end = start + item.cents / total * 100;
@@ -742,14 +911,21 @@ class FaturaPanel extends HTMLElement {
       return stop;
     });
     const background = total > 0 && stops.length ? `conic-gradient(${stops.join(', ')}, var(--track) ${Math.min(100, start)}% 100%)` : 'var(--track)';
-    const percentage = cents => total > 0 ? new Intl.NumberFormat(this.#locale, { style: 'percent', maximumFractionDigits: 1 }).format(cents / total) : '–';
+    const percentage = item => item.days > 0 && total > 0
+      ? new Intl.NumberFormat(this.#locale, { style: 'percent', maximumFractionDigits: 1 }).format(item.cents / total) : '–';
     return h('section.surface', null,
-      h('div', null, h('h2', null, t.distribution), h('p.muted', null, t.distributionSubtitle)),
+      h('div', null, h('h2', null, t.distribution), h('p.muted', null, tr
+        ? (partial ? 'Tüm türler · kayıtlı günler; eksik günler dahil değildir' : 'Tüm türler · tam dönem')
+        : (partial ? 'All types · billed days only; missing days excluded' : 'All types · complete period'))),
       h('div.distribution-ring', { style: `background: ${background}` }, h('div.ring-center', null,
-        h('span.muted', null, t.total), h('b', null, this.#money(total / 100)))),
-      ...parts.map(item => h('div.breakdown-row', null,
-        h('span.breakdown-label', null, h(`span.dot.${item.kind}`, { 'aria-hidden': 'true' }), t.kinds[item.kind]),
-        h('b', null, this.#money(item.cents / 100)), h('span.muted', null, percentage(item.cents)))));
+        h('span.muted', null, partial ? t.partialTotal : t.total), h('b', null, hasData ? this.#money(total / 100) : '–'))),
+      ...parts.map(item => h('div.breakdown-row', { title: tr
+        ? `${item.days}/${expected} gün faturalı` : `${item.days}/${expected} billed days` },
+        h('span.breakdown-label', null, h(`span.dot.${item.kind}`, { 'aria-hidden': 'true' }),
+          h('span.breakdown-copy', null, t.kinds[item.kind],
+            item.days < expected && h('small.muted', null, item.days === 0 ? (tr ? 'Veri yok' : 'No data')
+              : `${item.days}/${expected} ${tr ? 'gün' : 'days'}`))),
+        h('b', null, item.days ? this.#money(item.cents / 100) : '–'), h('span.muted', null, percentage(item)))));
   }
 
   #energyCard() {
@@ -794,35 +970,36 @@ class FaturaPanel extends HTMLElement {
         plan.add.length ? t.energyAdd : t.energyClean)));
   }
 
-  #minorUnits(value) {
-    return Math.round(Number(new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)) * 100);
-  }
-
   /** Stacked bars of the cost per calendar month, with a tooltip. */
-  #chartCard(sourceMonths) {
-    const t = this.#t;
-    const months = sourceMonths.map(month => ({ ...month, costs: Object.fromEntries(
-      Object.entries(month.costs).map(([kind, value]) => [kind, this.#minorUnits(value) / 100])) }));
+  #chartCard(months) {
+    const t = this.#t, tr = this.#lang === 'tr';
     if (!months.length) return null;
-    const available = STACK.filter(kind => months.some(month => month.costs[kind] !== undefined));
+    const available = STACK;
     if (available.every(kind => this.#chartHidden.has(kind))) this.#chartHidden.clear();
     const kinds = available.filter(kind => !this.#chartHidden.has(kind));
-    const totalFor = (month, types) => types.reduce((sum, kind) => sum + this.#minorUnits(month.costs[kind] ?? 0), 0) / 100;
-    const total = month => totalFor(month, kinds);
-    const incomplete = month => month.partial || available.some(kind => month.costs[kind] === undefined);
+    const total = month => kinds.reduce((sum, kind) => sum + (month.kinds[kind]?.costCents ?? 0), 0) / 100;
+    const hasData = month => kinds.some(kind => month.kinds[kind]?.costDays);
+    const incomplete = month => kinds.some(kind => (month.kinds[kind]?.costDays ?? 0) !== month.days);
     const totalLabel = kinds.length === available.length ? t.total : t.visibleTotal;
+    const noData = tr ? 'Veri yok' : 'No data';
     const spansYears = months[0].month.slice(0, 4) !== months.at(-1).month.slice(0, 4);
     const top = ceiling(Math.max(...months.map(total)));
     const name = month => this.#date(`${month.month}-01`, { month: 'long', year: 'numeric' }) + (incomplete(month) ? ' *' : '');
+    const label = month => !hasData(month) ? noData : `${incomplete(month) ? t.partialTotal : totalLabel} ${this.#money(total(month))}`;
 
     const tip = h('div.tip', { hidden: true });
     const show = (month, column) => {
       tip.replaceChildren(h('b', null, name(month)),
-        ...[...kinds].reverse().filter(kind => month.costs[kind] !== undefined).map(kind => h('div', null,
-          h(`span.dot.${kind}`, null), h('span', null, t.kinds[kind]), h('span', null, this.#money(month.costs[kind])))),
-        h('div', null, h('span', null, incomplete(month) ? t.partialTotal : totalLabel), h('b', null, this.#money(total(month)))));
+        ...[...kinds].reverse().map(kind => {
+          const entry = month.kinds[kind];
+          return h('div.tip-kind', null, h(`span.dot.${kind}`, null),
+            h('span.tip-copy', null, t.kinds[kind], h('small.muted', null, entry
+              ? `${entry.costDays}/${month.days} ${tr ? 'gün' : 'days'}` : noData)),
+            h('span', null, entry ? this.#money(entry.costCents / 100) : '–'));
+        }),
+        h('div', null, h('span', null, !hasData(month) ? noData : incomplete(month) ? t.partialTotal : totalLabel),
+          h('b', null, hasData(month) ? this.#money(total(month)) : '–')));
       tip.hidden = false;
-      // Beside the column, so that it does not cover the bar it describes.
       const room = tip.parentElement.offsetWidth - tip.offsetWidth;
       const after = column.offsetLeft + column.offsetWidth + 4;
       const left = after <= room ? after : column.offsetLeft - tip.offsetWidth - 4;
@@ -831,20 +1008,26 @@ class FaturaPanel extends HTMLElement {
     const hide = () => { tip.hidden = true; };
 
     const columns = months.map(month => {
-      const column = h('button', {
+      const state = !hasData(month) ? '.no-data' : total(month) === 0 ? '.zero-data' : '';
+      const column = h('button' + state, {
         type: 'button', key: `month-${month.month}`,
-        'aria-label': `${name(month)}: ${incomplete(month) ? t.partialTotal : totalLabel} ${this.#money(total(month))}`,
+        'aria-label': `${name(month)}: ${label(month)}; ${kinds.map(kind => {
+          const e = month.kinds[kind];
+          return `${t.kinds[kind]}: ${e ? `${this.#money(e.costCents / 100)}, ${e.costDays}/${month.days}` : noData}`;
+        }).join('; ')}`,
         onpointerenter: () => show(month, column), onfocus: () => show(month, column),
         onblur: hide, onclick: () => show(month, column),
+        onkeydown: event => { if (event.key === 'Escape') hide(); },
       },
-      h('span.stack', null, kinds.filter(kind => month.costs[kind] > 0).map(kind =>
-        h(`span.${kind}`, { style: `height: ${(month.costs[kind] / top) * 204}px` }))),
+      h('span.stack', null, kinds.filter(kind => (month.kinds[kind]?.costCents ?? 0) > 0).map(kind =>
+        h(`span.${kind}`, { style: `height: ${(month.kinds[kind].costCents / 100 / top) * 204}px` })),
+        state && h('span.baseline-marker', { 'aria-hidden': 'true' })),
       h('small', null, this.#date(`${month.month}-01`, spansYears ? { month: 'short', year: '2-digit' } : { month: 'short' }) + (incomplete(month) ? '*' : '')));
       return column;
     });
-
     return h('section.surface', null,
-      h('div', null, h('h2', null, t.chart), h('p.muted', null, t.chartSubtitle)),
+      h('div', null, h('h2', null, t.chart),
+        h('p.muted', null, `${this.#date(months[0].month + '-01', { month: 'short', year: 'numeric' })} – ${this.#date(months.at(-1).month + '-01', { month: 'short', year: 'numeric' })}`)),
       h('div.legend', null, available.map(kind => h('button', { type: 'button', key: `legend-${kind}`,
         'aria-pressed': String(kinds.includes(kind)), disabled: kinds.length === 1 && kinds.includes(kind),
         onclick: () => {
@@ -855,36 +1038,89 @@ class FaturaPanel extends HTMLElement {
         h('div.axis', { 'aria-hidden': 'true' }, [1, .8, .6, .4, .2, 0].map(fraction => h('span', null, this.#money(top * fraction, top < 5 ? 2 : 0)))),
         h('div.plot', null,
           h('div.grid', { 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i', null))),
-          h('div.cols', { onpointerleave: hide }, columns),
-          tip)),
-      months.some(incomplete) && h('p.muted', null, t.partial));
+          h('div.cols', { onpointerleave: hide }, columns), tip)),
+      months.some(incomplete) && h('p.muted', null, t.partial),
+      months.some(month => !hasData(month) || total(month) === 0) && h('p.muted', null, tr
+        ? '○ Veri yok · — Kayıtlı tutar sıfır' : '○ No data · — Recorded cost is zero'));
   }
 
   #comparisonCard(history) {
-    const t=this.#t,tr=this.#lang==='tr',kind=this.#comparisonKind,mode=this.#comparisonMode,volumeAvailable=history.some(m=>m.kinds[kind]?.consumptionDays===m.days),field=kind==='gas'&&!volumeAvailable?'energy':'consumption',unit=field==='energy'? 'kWh':kind==='electricity'?'kWh':'m³';
-    const years=[...new Set(history.map(m=>m.month.slice(0,4)))].slice(-3),colors=['#d4c4f4','#aa91dd','#8264c3'];
-    const rows=Array.from({length:12},(_,i)=>({month:i+1,values:years.map(y=>{
-      const item=history.find(m=>m.month===`${y}-${String(i+1).padStart(2,'0')}`),entry=item?.kinds[kind];
-      if(!entry||entry[mode==='cost'?'costDays':field+'Days']!==item.days)return null;
-      return mode==='cost'?this.#minorUnits(entry.cost)/100:entry[field];
-    })}));
-    const top=ceiling(Math.max(1,...rows.flatMap(row=>row.values.filter(v=>v!==null))));
-    const fmt=value=>value===null?'–':mode==='cost'?this.#money(value):`${this.#number(value)} ${unit}`;
-    const label=row=>this.#date(`2026-${String(row.month).padStart(2,'0')}-01`,{month:'short'});
-    const tip=h('div.tip',{hidden:true});
-    const show=(row,column)=>{tip.replaceChildren(h('b',null,label(row)),...row.values.map((value,j)=>h('div',null,h('span.dot',{style:`background:${colors[j]}`}),h('span',null,years[j]),h('span',null,fmt(value)))));tip.hidden=false;const room=tip.parentElement.offsetWidth-tip.offsetWidth;tip.style.left=`${Math.max(0,Math.min(column.offsetLeft+column.offsetWidth+4,room))}px`;};
-    const hide=()=>{tip.hidden=true;};
-    const columns=rows.map(row=>{const column=h('button',{type:'button',key:`compare-month-${row.month}`,'aria-label':row.values.map((v,i)=>`${years[i]}: ${fmt(v)}`).join(', '),onpointerenter:()=>show(row,column),onfocus:()=>show(row,column),onblur:hide,onclick:()=>show(row,column)},
-      h('span.year-group',null,row.values.map((value,i)=>h(`span.year-bar${value===null?'.missing':''}`,{style:`--year:${colors[i]};height:${value===null?0:value/top*204}px`}))),h('small',null,label(row)));return column;});
-    const choose=(value,key)=>{if(key==='kind')this.#comparisonKind=value;else this.#comparisonMode=value;this.#want=`comparison-${key}-${value}`;this.#draw();};
-    const table=h('table',null,h('thead',null,h('tr',null,h('th',null,t.month),years.map(y=>h('th',null,y)))),
-      h('tbody',null,rows.map(row=>h('tr',null,h('th',null,label(row)),row.values.map(v=>h('td',null,fmt(v)))))));
-    const body=h('div',null,h('div.comparison-controls',null,h('div.year-controls',null,KINDS.map(k=>h('button',{key:`comparison-kind-${k}`,'aria-pressed':String(kind===k),onclick:()=>choose(k,'kind')},h(`span.dot.${k}`),t.kinds[k]))),h('div.year-controls',null,[['cost',tr?'Tutar':'Cost'],['use',tr?'Tüketim':'Use']].map(([v,label])=>h('button',{key:`comparison-mode-${v}`,'aria-pressed':String(mode===v),onclick:()=>choose(v,'mode')},label)))),
-      h('div.chart',null,h('div.axis',{'aria-hidden':'true'},[1,.8,.6,.4,.2,0].map(f=>h('span',null,mode==='cost'?this.#money(top*f,top<5?2:0):fmt(top*f)))),h('div.plot',null,h('div.grid',null,Array.from({length:6},()=>h('i',null))),h('div.cols',{onpointerleave:hide},columns),tip)),
-      h('div.legend.year-legend',null,years.map((y,j)=>h('span',null,h('span.dot',{style:`--year:${colors[j]}`}),y))),
-      h('p.muted',null,tr?'* Tamamlanmamış aylar karşılaştırılmaz.':'* Incomplete months are not compared.'),
-      this.#fold('comparison-table','',h('span.label',null,t.table),h('div.scroll',null,table)));
-    return this.#fold('comparison-history','.surface.folded',h('span.label',null,h('b',null,tr?'Son üç yılın karşılaştırması':'Last three years'),h('span.muted',null,years.join(' · '))),body);
+    const t = this.#t, tr = this.#lang === 'tr', kind = this.#comparisonKind, mode = this.#comparisonMode;
+    // Exactly three calendar years ending with the previous calendar month's
+    // year. In January the latest year is last year; in February it advances.
+    const endYear = Number(history.at(-1).month.slice(0, 4));
+    const years = [endYear - 2, endYear - 1, endYear].map(String);
+    const selected = history.filter(month => years.includes(month.month.slice(0, 4)));
+    const volumeAvailable = selected.some(month => month.kinds[kind]?.consumptionDays > 0);
+    const field = kind === 'gas' && !volumeAvailable ? 'energy' : 'consumption';
+    const unit = field === 'energy' || kind === 'electricity' ? 'kWh' : 'm³';
+    const colors = ['#d4c4f4', '#aa91dd', '#8264c3'];
+    const rows = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, cells: years.map(year => {
+      const item = selected.find(m => m.month === `${year}-${String(i + 1).padStart(2, '0')}`);
+      if (!item) return { value: null, state: 'future', days: 0 };
+      const entry = item.kinds[kind], metric = mode === 'cost' ? 'cost' : field;
+      const days = entry?.[metric + 'Days'] ?? 0;
+      if (!days) return { value: null, state: 'missing', days, expected: item.days };
+      if (days !== item.days) return { value: null, state: 'partial', days, expected: item.days };
+      return { value: mode === 'cost' ? entry.costCents / 100 : entry[field], state: 'complete', days, expected: item.days };
+    }) }));
+    const top = ceiling(Math.max(1, ...rows.flatMap(row => row.cells.map(cell => cell.value).filter(value => value !== null))));
+    const fmt = value => mode === 'cost' ? this.#money(value) : `${this.#number(value)} ${unit}`;
+    const stateLabel = cell => cell.state === 'complete' ? fmt(cell.value)
+      : cell.state === 'partial' ? (tr ? `Kısmi (${cell.days}/${cell.expected} gün)` : `Partial (${cell.days}/${cell.expected} days)`)
+      : cell.state === 'future' ? (tr ? 'Dönem henüz tamamlanmadı' : 'Period not yet ended')
+        : (tr ? 'Veri yok' : 'No data');
+    const label = row => this.#date(`2000-${String(row.month).padStart(2, '0')}-01`, { month: 'short' });
+    const tip = h('div.tip', { hidden: true });
+    const show = (row, column) => {
+      tip.replaceChildren(h('b', null, label(row)), ...row.cells.map((cell, j) =>
+        h('div', null, h('span.dot', { style: `background:${colors[j]}` }), h('span', null, years[j]), h('span', null, stateLabel(cell)))));
+      tip.hidden = false;
+      const room = tip.parentElement.offsetWidth - tip.offsetWidth;
+      const after = column.offsetLeft + column.offsetWidth + 4;
+      const left = after <= room ? after : column.offsetLeft - tip.offsetWidth - 4;
+      tip.style.left = `${Math.max(0, Math.min(left, room))}px`;
+    };
+    const hide = () => { tip.hidden = true; };
+    const columns = rows.map(row => {
+      const column = h('button', { type: 'button', key: `compare-month-${row.month}`,
+        'aria-label': `${label(row)}: ${row.cells.map((cell, i) => `${years[i]}: ${stateLabel(cell)}`).join(', ')}`,
+        onpointerenter: () => show(row, column), onfocus: () => show(row, column), onblur: hide, onclick: () => show(row, column),
+        onkeydown: event => { if (event.key === 'Escape') hide(); }
+      }, h('span.year-group', null, row.cells.map((cell, i) =>
+        h(`span.year-bar.${cell.state}${cell.value === 0 ? '.zero-data' : ''}`,
+          { style: `--year:${colors[i]};height:${cell.value === null ? 0 : cell.value === 0 ? 2 : cell.value / top * 204}px` }))),
+      h('small', null, label(row)));
+      return column;
+    });
+    const choose = (value, key) => {
+      if (key === 'kind') this.#comparisonKind = value; else this.#comparisonMode = value;
+      this.#want = `comparison-${key}-${value}`; this.#draw();
+    };
+    const table = h('table', null,
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, t.month),
+        years.map(year => h('th', { scope: 'col' }, year)))),
+      h('tbody', null, rows.map(row => h('tr', null, h('th', { scope: 'row' }, label(row)),
+        row.cells.map(cell => h('td', null, stateLabel(cell)))))));
+    const body = h('div', null,
+      h('div.comparison-controls', null,
+        h('div.year-controls', null, KINDS.map(k => h('button', { key: `comparison-kind-${k}`, 'aria-pressed': String(kind === k),
+          onclick: () => choose(k, 'kind') }, h(`span.dot.${k}`, { 'aria-hidden': 'true' }), t.kinds[k]))),
+        h('div.year-controls', null, [['cost', tr ? 'Tutar' : 'Cost'], ['use', tr ? 'Tüketim' : 'Use']].map(([value, caption]) =>
+          h('button', { key: `comparison-mode-${value}`, 'aria-pressed': String(mode === value), onclick: () => choose(value, 'mode') }, caption)))),
+      h('div.chart', null,
+        h('div.axis', { 'aria-hidden': 'true' }, [1, .8, .6, .4, .2, 0].map(fraction =>
+          h('span', null, mode === 'cost' ? this.#money(top * fraction, top < 5 ? 2 : 0) : fmt(top * fraction)))),
+        h('div.plot', null, h('div.grid', { 'aria-hidden': 'true' }, Array.from({ length: 6 }, () => h('i', null))),
+          h('div.cols', { onpointerleave: hide }, columns), tip)),
+      h('div.legend.year-legend', null, years.map((year, j) => h('span', null, h('span.dot', { style: `--year:${colors[j]}`, 'aria-hidden': 'true' }), year))),
+      h('p.muted', null, tr ? '* Yalnızca tam aylar karşılaştırılır. Eksik günler sıfır sayılmaz.' : '* Only complete months are compared. Missing days are not zero.'),
+      mode === 'use' && kind === 'gas' && h('p.muted', null, tr
+        ? `Karşılaştırma birimi: ${unit}. Diğer birimdeki kayıtlar dönüştürülmez.`
+        : `Comparison unit: ${unit}. Other units are not converted.`),
+      this.#fold('comparison-table', '', h('span.label', null, t.table), h('div.scroll', null, table)));
+    return this.#fold('comparison-history', '.surface.folded', h('span.label', null,
+      h('b', null, tr ? 'Son üç yılın karşılaştırması' : 'Last three years'), h('span.muted', null, years.join(' · '))), body);
   }
 
   // Bills
