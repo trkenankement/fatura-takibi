@@ -1,5 +1,9 @@
 # Sürüm notları
 
+## Unreleased
+
+- Home Assistant 2027.1'in yeni Enerji panosu kaynak biçimiyle uyumluluk; önceki desteklenen sürümler ve mevcut enerji yapılandırması korunur.
+
 ## 2027.06
 
 - Aynı fatura türünde isteğe bağlı abonelik etiketleri, paralel aboneliklerin toplamları ve güvenli CSV aktarımı.

@@ -87,12 +87,29 @@ jobs:
       - run: python -m pytest -p ha_preload -v
         working-directory: tests_ha
 
+  smoke-beta:
+    name: Home Assistant Core tests (2027.1 beta)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - run: |
+          python -m pip install --no-deps -r requirements_test_ha_harness.txt
+          python -m pip install -r requirements_test_ha_beta.txt
+      - run: python -m pytest -p ha_preload -v
+        working-directory: tests_ha
+
   release:
     name: Publish validated version
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.channel != 'check' &&
       github.repository == 'trkenankement/fatura-takibi' && github.event.repository.private == false
-    needs: [unit, hassfest, hacs, smoke, smoke-pinned]
+    needs: [unit, hassfest, hacs, smoke, smoke-pinned, smoke-beta]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

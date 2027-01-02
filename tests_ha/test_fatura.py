@@ -1,6 +1,7 @@
 """The bill book inside a real Home Assistant. All bills here are made up."""
 from datetime import timedelta
 
+from homeassistant.components.energy.data import EnergyManager
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.setup import async_setup_component
@@ -73,10 +74,16 @@ async def test_add_import_correct_and_delete(hass, hass_ws_client, hass_storage)
         {"type": "water", "stat_energy_from": "fatura:water_m3", "stat_cost": "fatura:water_cost",
          "entity_energy_price": None, "number_energy_price": None},
     ]
-    saved = await call(type="energy/save_prefs", energy_sources=sources)
+    key = "sources" if "sources" in EnergyManager.default_preferences() else "energy_sources"
+    if key == "sources":
+        for source in sources:
+            source["resource"] = "electricity" if source["type"] == "grid" else source["type"]
+            source["type"] = "meter"
+            source.pop("cost_adjustment_day", None)
+    saved = await call(type="energy/save_prefs", **{key: sources})
     assert saved["success"], saved
     checked = await call(type="energy/validate")
-    assert [issue for group in checked["result"]["energy_sources"] for issue in group] == [], checked
+    assert [issue for group in checked["result"][key] for issue in group] == [], checked
 
     listed = (await call(type="fatura/list"))["result"]["bills"]
     gas = next(b for b in listed if b["kind"] == "gas")
