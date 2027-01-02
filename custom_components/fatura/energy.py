@@ -2,7 +2,18 @@
 
 Previous integration sources are replaced only after explicit confirmation.
 """
-from homeassistant.components.energy.data import ENERGY_SOURCE_SCHEMA, async_get_manager
+from homeassistant.components.energy import data as energy_data
+from homeassistant.components.energy.data import async_get_manager
+
+# Core 2027.1 stores resource-tagged sources internally. WebSocket legacy keys
+# are still supported temporarily, but EnergyManager no longer accepts them.
+if hasattr(energy_data, "ENERGY_SOURCE_SCHEMA"):
+    ENERGY_SOURCE_SCHEMA = energy_data.ENERGY_SOURCE_SCHEMA
+    _SOURCES_KEY = "energy_sources"
+else:
+    from homeassistant.components.energy.resources import ENERGY_SOURCE_SCHEMA
+
+    _SOURCES_KEY = "sources"
 
 from .const import DOMAIN
 
@@ -11,6 +22,13 @@ _OLD = "energy_ledger:"
 
 def _stat(source):
     return str(source.get("stat_energy_from") or "")
+
+
+def _meter_kind(source):
+    """Resource of a meter; production, storage and home are not meters."""
+    if _SOURCES_KEY == "sources":
+        return source.get("resource") if source.get("type") == "meter" else None
+    return {"grid": "electricity", "gas": "gas", "water": "water"}.get(source.get("type"))
 
 
 def _source(kind, unit_key):
@@ -24,7 +42,11 @@ def _source(kind, unit_key):
     }
     if kind == "electricity":
         source |= {"stat_energy_to": None, "stat_compensation": None, "entity_energy_price_export": None,
-                   "number_energy_price_export": None, "cost_adjustment_day": 0.0}
+                   "number_energy_price_export": None}
+        if _SOURCES_KEY == "energy_sources":
+            source["cost_adjustment_day"] = 0.0
+    if _SOURCES_KEY == "sources":
+        source.update(resource=kind, type="meter")
     return source
 
 
@@ -49,17 +71,17 @@ def _wanted(bills, *, prefer_gas_energy=False):
 async def async_energy(hass, bills, *, apply, replace_legacy=False):
     """What adding to the Energy dashboard would do; do it if ``apply``."""
     manager = await async_get_manager(hass)
-    current = list((manager.data or {}).get("energy_sources", []))
-    prefer_gas_energy = any(source["type"] == "gas" and _stat(source) in
+    current = list((manager.data or {}).get(_SOURCES_KEY, []))
+    prefer_gas_energy = any(_meter_kind(source) == "gas" and _stat(source) in
                             {"energy_ledger:gas_consumption_kwh", "fatura:gas_kwh"} for source in current)
     wanted = _wanted(bills, prefer_gas_energy=prefer_gas_energy)
-    complete_types = {source["type"] for _, source, complete in wanted if complete}
+    complete_kinds = {kind for kind, _source_, complete in wanted if complete}
     legacy = [source for source in current if _stat(source).startswith(_OLD)]
-    old = [source for source in legacy if replace_legacy and source["type"] in complete_types]
+    old = [source for source in legacy if replace_legacy and _meter_kind(source) in complete_kinds]
     keep = [source for source in current if source not in old]
     add, present, others, incomplete = [], [], [], []
     for kind, source, complete in wanted:
-        same = [s for s in keep if s["type"] == source["type"] and _stat(s)]
+        same = [s for s in keep if _meter_kind(s) == kind and _stat(s)]
         if any(_stat(s).startswith(f"{DOMAIN}:{kind}_") for s in same):
             present.append(kind)
             continue
@@ -73,7 +95,7 @@ async def async_energy(hass, bills, *, apply, replace_legacy=False):
     if apply and (add or old):
         new = [source for _kind, source in add]
         ENERGY_SOURCE_SCHEMA(new)  # the user's own entries are written back untouched
-        await manager.async_update({"energy_sources": keep + new})
+        await manager.async_update({_SOURCES_KEY: keep + new})
         present += [kind for kind, _source_ in add]
         add, old = [], []
     return {"add": [kind for kind, _source_ in add], "remove": [_stat(source) for source in old],

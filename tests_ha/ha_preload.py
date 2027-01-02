@@ -60,3 +60,13 @@ class _LoggerFinder(importlib.abc.MetaPathFinder):
 
 if homeassistant is not None and _LOGGER_PACKAGE not in sys.modules:
     sys.meta_path.insert(0, _LoggerFinder())
+
+# The older harness mocks this removed habluetooth 10 attribute even when the
+# integration under test uses no Bluetooth. Restore the old patch target only
+# in the test process; the actual HA Bluetooth code is not changed.
+if homeassistant is not None:
+    import bluetooth_auto_recovery
+    from habluetooth import util as bluetooth_util
+
+    if not hasattr(bluetooth_util, "recover_adapter"):
+        bluetooth_util.recover_adapter = bluetooth_auto_recovery.recover_adapter

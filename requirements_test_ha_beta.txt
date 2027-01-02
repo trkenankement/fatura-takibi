@@ -1,0 +1,35 @@
+# Home Assistant prerelease compatibility matrix (Python >= 3.14.2).
+# Use the same --no-deps test harness and tests_ha/ha_preload.py as stable.
+# Pin to the exact beta and its manifest requirements; update to final 2027.1.
+homeassistant==2027.1.0b0
+home-assistant-frontend==20261230.0
+habluetooth==10.0.1
+aiohasupervisor==0.12.0
+# Harness dependencies; Core itself pins SQLAlchemy and the package constraints.
+coverage==7.18.0
+freezegun==1.5.5
+license-expression==30.4.4
+mock-open==1.4.0
+pydantic==2.14.4
+PyGithub==2.11.0
+pipdeptree==4.2.23
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-aiohttp==1.1.1
+pytest-codspeed==5.1.0
+pytest-cov==7.1.0
+pytest-freezer==0.4.9
+pytest-github-actions-annotate-failures==0.4.2
+pytest-picked==0.5.1
+pytest-socket==0.8.1
+pytest-timeout==2.4.0
+pytest-unordered==0.8.0
+pytest-xdist==3.9.0
+requests==2.34.2
+requests-mock==1.12.1
+respx==0.23.1
+syrupy==7.0.4
+tqdm==4.70.2
+unidiff==1.0.1
+paho-mqtt==2.1.0
+numpy==2.3.2
